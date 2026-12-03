@@ -16,10 +16,17 @@ from main import app, startup  # noqa: E402
 # Initialize database tables, SEO defaults & storage on worker boot
 startup()
 
-_asgi_app = ASGIMiddleware(app)
+_asgi_app = None
+_asgi_pid = None
 
 
 def application(environ, start_response):
+    global _asgi_app, _asgi_pid
+    pid = os.getpid()
+    if _asgi_app is None or _asgi_pid != pid:
+        _asgi_app = ASGIMiddleware(app)
+        _asgi_pid = pid
+
     # If cPanel mounts this app at /api, restore full /api/... path for Starlette routing
     script_name = environ.get("SCRIPT_NAME", "")
     if script_name and script_name != "/":

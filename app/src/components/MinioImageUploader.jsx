@@ -66,7 +66,7 @@ export default function MinioImageUploader({
     // Step 2: Upload raw binary to presigned URL with live progress tracking
     return await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('PUT', auth.upload_url, true);
+      xhr.open('POST', auth.upload_url, true);
       xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
       if (replaceUid) {
         xhr.setRequestHeader('X-Replace-File-Uid', replaceUid);

@@ -52,11 +52,12 @@ def get_db():
         db.close()
 
 
-# ---- Redis / In-Memory Cache & Task Coordinator Abstraction ----
+# ---- Redis / Shared SQLite Cache & Task Coordinator Abstraction ----
 class CacheManager:
     def __init__(self):
         self._store = {}
         self._redis = None
+        self._sqlite_path = os.path.join(BASE_DIR, "cache_store.db")
         redis_url = os.getenv("REDIS_URL")
         if redis_url:
             try:
@@ -66,6 +67,21 @@ class CacheManager:
                 self._redis = client
             except Exception:
                 self._redis = None
+        if not self._redis:
+            self._init_sqlite_cache()
+
+    def _init_sqlite_cache(self):
+        import sqlite3
+        try:
+            with sqlite3.connect(self._sqlite_path, timeout=5.0) as conn:
+                conn.execute("PRAGMA journal_mode=WAL;")
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS kv_cache ("
+                    "k TEXT PRIMARY KEY, v TEXT NOT NULL, expires_at REAL)"
+                )
+                conn.commit()
+        except Exception:
+            pass
 
     def get(self, key: str):
         if self._redis:
@@ -74,6 +90,19 @@ class CacheManager:
                 return json.loads(raw) if raw else None
             except Exception:
                 pass
+        import sqlite3
+        try:
+            with sqlite3.connect(self._sqlite_path, timeout=5.0) as conn:
+                row = conn.execute("SELECT v, expires_at FROM kv_cache WHERE k = ?", (key,)).fetchone()
+                if row:
+                    val_json, expires_at = row
+                    if expires_at and time.time() > expires_at:
+                        conn.execute("DELETE FROM kv_cache WHERE k = ?", (key,))
+                        conn.commit()
+                        return None
+                    return json.loads(val_json)
+        except Exception:
+            pass
         entry = self._store.get(key)
         if not entry:
             return None
@@ -91,6 +120,18 @@ class CacheManager:
             except Exception:
                 pass
         expires_at = (time.time() + ttl) if ttl else None
+        import sqlite3
+        try:
+            with sqlite3.connect(self._sqlite_path, timeout=5.0) as conn:
+                conn.execute(
+                    "INSERT INTO kv_cache (k, v, expires_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = excluded.expires_at",
+                    (key, json.dumps(value), expires_at),
+                )
+                conn.commit()
+                return
+        except Exception:
+            pass
         self._store[key] = (value, expires_at)
 
     def delete(self, key: str):
@@ -99,6 +140,13 @@ class CacheManager:
                 self._redis.delete(key)
             except Exception:
                 pass
+        import sqlite3
+        try:
+            with sqlite3.connect(self._sqlite_path, timeout=5.0) as conn:
+                conn.execute("DELETE FROM kv_cache WHERE k = ?", (key,))
+                conn.commit()
+        except Exception:
+            pass
         self._store.pop(key, None)
 
 

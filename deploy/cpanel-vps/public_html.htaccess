@@ -1,0 +1,41 @@
+# =============================================================================
+# cPanel public_html/.htaccess for SINGLE DOMAIN: https://globalweighingzm.com/
+# 1. Upload app/dist/* to public_html/
+# 2. Upload admin-app/dist/* (built with VITE_ADMIN_BASE=/globalzmadmin/) to public_html/globalzmadmin/
+# 3. Replace YOUR_VPS_IP below with your VPS public IP address, then rename to .htaccess
+# =============================================================================
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # 1. Force HTTPS
+  RewriteCond %{HTTPS} !=on
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+  # 2. Block /admin and API docs on public domain
+  RewriteRule ^admin(/.*)?$ - [R=404,L]
+  RewriteRule ^(docs|redoc|openapi\.json)$ - [R=404,L]
+
+  # 3. Proxy SEO endpoints (robots.txt & dynamic XML sitemaps) to VPS backend
+  RewriteRule ^robots\.txt$ http://YOUR_VPS_IP:8000/api/v1/public/robots.txt [P,L]
+  RewriteRule ^sitemap\.xml$ http://YOUR_VPS_IP:8000/api/v1/public/sitemap.xml [P,L]
+  RewriteRule ^sitemap-(pages|categories|products|blog)\.xml$ http://YOUR_VPS_IP:8000/api/v1/public/sitemap-$1.xml [P,L]
+
+  # 4. Proxy backend API & media to VPS
+  RewriteRule ^api/(.*)$ http://YOUR_VPS_IP:8000/api/$1 [P,L]
+  RewriteRule ^uploads/(.*)$ http://YOUR_VPS_IP:8000/uploads/$1 [P,L]
+
+  # 5. Let public_html/globalzmadmin/ handle its own .htaccess
+  RewriteRule ^globalzmadmin(/.*)?$ - [L]
+
+  # 6. React SPA fallback for public storefront routes (/shop, /products/*, /blog/*, etc.)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^ index.html [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

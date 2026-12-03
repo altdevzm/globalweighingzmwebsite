@@ -1,0 +1,33 @@
+# Dependencies & Python caches
+node_modules/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.vite-admin/
+
+# Secrets, local databases & runtime storage (NEVER commit)
+.env
+.env.local
+.env.production
+*.db
+*.db.*
+*.sqlite
+*.sqlite3
+backend/minio_store/
+backend/uploads/
+backend/reports/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+
+# Local scratch / capture artifacts
+capture/
+checks/
+investigation.cany/
+craft.json
+feed.json
+usage.json

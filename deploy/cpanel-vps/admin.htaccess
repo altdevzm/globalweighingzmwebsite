@@ -1,0 +1,21 @@
+# =============================================================================
+# cPanel public_html/globalzmadmin/.htaccess for https://globalweighingzm.com/globalzmadmin/
+# Upload admin-app/dist/* (built with VITE_ADMIN_BASE=/globalzmadmin/) to public_html/globalzmadmin/
+# and rename this file to .htaccess
+# =============================================================================
+
+<IfModule mod_headers.c>
+  Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
+  Header always set Cache-Control "no-store, no-cache, must-revalidate, private"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /globalzmadmin/
+
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^ index.html [L]
+</IfModule>

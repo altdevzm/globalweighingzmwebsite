@@ -1,0 +1,4 @@
+# Private Admin Portal robots.txt — https://admin.globalweighing.co.zm
+# Crawling and indexing of the entire administration subdomain is strictly disallowed.
+User-agent: *
+Disallow: /

@@ -1,0 +1,121 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gwe-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-gwe_root}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: globalweighing_enterprise
+    volumes:
+      - gwe_pg_data:/var/lib/postgresql/data
+      - ./deploy/postgres/init-app-role.sql:/docker-entrypoint-initdb.d/01-init-app-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-gwe_root} -d globalweighing_enterprise"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gwe_internal
+
+  redis:
+    image: redis:7-alpine
+    container_name: gwe-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      --rename-command FLUSHALL ""
+      --rename-command FLUSHDB ""
+      --rename-command CONFIG ""
+      --rename-command DEBUG ""
+    volumes:
+      - gwe_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gwe_internal
+
+  minio:
+    image: minio/minio:RELEASE.2025-02-18T16-25-55Z
+    container_name: gwe-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY must be set in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY (>=16 chars) must be set in .env}
+    volumes:
+      - gwe_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gwe_internal
+
+  backend:
+    build:
+      context: ./backend
+    container_name: gwe-backend-api
+    restart: unless-stopped
+    environment:
+      ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-gwe_app}:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set in .env}@postgres:5432/globalweighing_enterprise
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY (>=32 chars) must be set in .env}
+      ADMIN_SESSION_INACTIVITY_SECONDS: "1800"
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-/api/v1/media}
+      MINIO_BUCKET: ${MINIO_BUCKET:-gwe-media}
+      MINIO_PRIVATE_BUCKET: ${MINIO_PRIVATE_BUCKET:-gwe-private}
+    volumes:
+      - gwe_uploads:/app/uploads
+      - gwe_minio_mirror:/app/minio_store
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - gwe_internal
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: gwe-nginx-router
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/globalweighing.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./app/dist:/var/www/globalweighing/storefront/dist:ro
+      - ./admin-app/dist:/var/www/globalweighing/admin-portal/dist:ro
+    depends_on:
+      - backend
+    networks:
+      - gwe_internal
+
+volumes:
+  gwe_pg_data:
+  gwe_redis_data:
+  gwe_minio_data:
+  gwe_minio_mirror:
+  gwe_uploads:
+
+networks:
+  gwe_internal:
+    driver: bridge

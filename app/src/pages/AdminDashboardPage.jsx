@@ -892,7 +892,7 @@ export default function AdminDashboardPage() {
     );
   }
 
-  if (!currentUser) {
+  if (!currentUser || searchParams.get('invite')) {
     return (
       <div
         className={`gwe-admin-login-screen ${

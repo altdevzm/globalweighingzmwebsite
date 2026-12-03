@@ -5740,6 +5740,42 @@ async def api_public_lipila_status(request: Request):
         db.close()
 
 
+async def api_public_order_receipt_pdf(request: Request):
+    """Downloads the official PDF Payment Receipt for a paid order (requires matching payment reference)."""
+    order_number = (request.path_params.get("order_number") or "").strip()
+    ref_param = (request.query_params.get("ref") or "").strip()
+    db = SessionLocal()
+    try:
+        order = (
+            db.query(Order)
+            .options(joinedload(Order.items))
+            .filter(Order.order_number == order_number)
+            .first()
+        )
+        if not order:
+            return JSONResponse({"error": "Order not found"}, status_code=404)
+        if not ref_param or ref_param != (order.payment_reference or ""):
+            return JSONResponse({"error": "Valid payment reference required"}, status_code=403)
+        if order.payment_status != "Paid":
+            return JSONResponse({"error": "Official PDF receipt is only issued after payment confirmation."}, status_code=400)
+        from services.receipt_pdf import generate_official_receipt_pdf
+        pdf_bytes = generate_official_receipt_pdf(
+            order,
+            payment_reference=order.payment_reference or "",
+            payment_method=order.payment_method or "",
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="Official-Receipt-{order.order_number}.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
+    finally:
+        db.close()
+
+
 async def api_public_lipila_sandbox_complete(request: Request):
     """Completes a Local Sandbox Simulator payment when no live Lipila API key is configured yet (dev/sandbox only)."""
     if (os.getenv("ENV") or "development").lower() == "production":
@@ -6680,6 +6716,7 @@ routes = [
     Route("/api/v1/public/shipping/zones", api_shipping_zones, methods=["GET"]),
     Route("/api/v1/public/coupons/validate", api_validate_coupon, methods=["POST"]),
     Route("/api/v1/public/orders", api_public_order_create, methods=["POST"]),
+    Route("/api/v1/public/orders/{order_number}/receipt.pdf", api_public_order_receipt_pdf, methods=["GET"]),
     Route("/api/v1/public/orders/track/{order_number}", api_public_order_track, methods=["GET"]),
     Route("/api/v1/public/customer/account", api_public_customer_account, methods=["POST"]),
     Route("/api/v1/public/payments/lipila/status/{reference_id}", api_public_lipila_status, methods=["GET"]),

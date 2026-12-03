@@ -214,7 +214,7 @@ def send_order_confirmation_email(db: Session, order) -> dict:
       <div><strong>Tracking Number:</strong> {escape(order.tracking_number or 'Pending Dispatch')}</div>
       <div><strong>Order Status:</strong> {escape(order.order_status)}</div>
       <div><strong>Payment Method:</strong> {escape(order.payment_method)} ({escape(order.payment_status)})</div>
-      <div><strong>Delivery Destination:</strong> {escape(order.shipping_city or 'Lusaka')}, {escape(order.shipping_province or 'Lusaka')}</div>
+      <div><strong>Delivery Destination:</strong> {escape(getattr(order, 'delivery_city', None) or getattr(order, 'shipping_city', None) or 'Lusaka')}, {escape(getattr(order, 'delivery_province', None) or getattr(order, 'shipping_province', None) or 'Lusaka')}</div>
     </div>
     <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin-bottom:16px;">
       <thead>
@@ -228,7 +228,7 @@ def send_order_confirmation_email(db: Session, order) -> dict:
       <tbody>{items_html}</tbody>
     </table>
     <div style="text-align:right;font-size:14px;">
-      <div>Shipping: ZMW {float(order.shipping_cost or 0):,.2f}</div>
+      <div>Shipping: ZMW {float(getattr(order, 'shipping_fee', getattr(order, 'shipping_cost', 0)) or 0):,.2f}</div>
       <div style="font-size:17px;font-weight:700;color:#dc2626;margin-top:4px;">Total: ZMW {float(order.total_amount or 0):,.2f}</div>
     </div>
     <p style="margin-top:18px;font-size:13px;color:#475569;">Track your order anytime at <a href="https://www.globalweighing.co.zm/shop" style="color:#dc2626;">globalweighing.co.zm/shop</a> using <strong>{escape(order.tracking_number or order.order_number)}</strong>.</p>
@@ -282,18 +282,34 @@ def send_payment_receipt_email(
       </thead>
       <tbody>{items_html}</tbody>
     </table>
-    <p style="margin-top:16px;font-size:13px;color:#475569;">Keep this receipt for ZRA tax records and warranty support.</p>
+    <p style="margin-top:16px;font-size:13px;color:#475569;"><strong>Attachment:</strong> Your official PDF Payment Receipt (with company logo and itemized VAT breakdown) is attached to this email for your ZRA tax records and warranty support.</p>
     """
     html = _wrap_branded_email(f"Receipt {order.order_number}", "Official Payment Receipt", body_html)
-    text = f"Payment Receipt for {order.order_number}. Amount Paid: ZMW {float(order.total_amount or 0):,.2f}. Ref: {ref_display}. Tracking: {order.tracking_number}."
+    text = f"Payment Receipt for {order.order_number}. Amount Paid: ZMW {float(order.total_amount or 0):,.2f}. Ref: {ref_display}. Tracking: {order.tracking_number}. Your official PDF receipt is attached."
+    pdf_bytes = None
+    pdf_filename = ""
+    try:
+        from services.receipt_pdf import generate_official_receipt_pdf
+        pdf_bytes = generate_official_receipt_pdf(
+            order,
+            payment_reference=ref_display,
+            external_id=external_id,
+            payment_method=method_display,
+        )
+        pdf_filename = f"Official-Receipt-{order.order_number}.pdf"
+    except Exception:
+        pdf_bytes = None
+        pdf_filename = ""
     return send_email(
         db,
         to_email=order.customer_email,
-        subject=f"Payment Receipt for Order {order.order_number} — Global Weighing Equipments Ltd",
+        subject=f"Official Payment Receipt {order.order_number} — Global Weighing Equipments Ltd",
         html_body=html,
         text_body=text,
         category="payment_receipt",
         reference=order.order_number,
+        attachment_bytes=pdf_bytes,
+        attachment_filename=pdf_filename,
     )
 
 

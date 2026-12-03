@@ -2335,9 +2335,19 @@ export default function ShopPage({ onOpenQuote }) {
                       </div>
                     )}
                     <div className="d-flex flex-wrap justify-content-center gap-3 mt-4">
+                      <a
+                        href={`/api/v1/public/orders/${encodeURIComponent(createdOrder.order_number)}/receipt.pdf?ref=${encodeURIComponent(createdOrder.payment_reference || '')}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="theme-btn border-0"
+                        onClick={() => setHomeRedirectSeconds(null)}
+                      >
+                        <i className="fas fa-file-pdf me-2"></i>
+                        <span>Download Official PDF Receipt</span>
+                      </a>
                       <button
                         type="button"
-                        className="theme-btn border-0"
+                        className="gw-btn-outline"
                         onClick={() => {
                           setHomeRedirectSeconds(null);
                           setCheckoutOpen(false);

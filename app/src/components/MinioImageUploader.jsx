@@ -52,24 +52,23 @@ export default function MinioImageUploader({
 
   const uploadSingleViaPresigned = async (file, replaceUid) => {
     validateClientFile(file);
-    // Step 1: Request presigned upload authorization from backend
-    const auth = await apiRequest('/media/authorize-upload', {
-      method: 'POST',
-      body: JSON.stringify({
-        filename: file.name,
-        content_type: file.type || 'image/webp',
-        entity_type: entityType,
-        entity_id: String(entityId || ''),
-      }),
-    });
+    // Standard multipart/form-data upload to /api/v1/uploads (compatible with LiteSpeed/ModSecurity & MinIO pipeline)
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('entity_type', entityType);
+    formData.append('entity_id', String(entityId || ''));
+    if (replaceUid) {
+      formData.append('replace_file_uid', replaceUid);
+    }
 
-    // Step 2: Upload raw binary to presigned URL with live progress tracking
     return await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', auth.upload_url, true);
-      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-      if (replaceUid) {
-        xhr.setRequestHeader('X-Replace-File-Uid', replaceUid);
+      xhr.open('POST', '/api/v1/uploads', true);
+      try {
+        const token = localStorage.getItem('gw_admin_token');
+        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      } catch {
+        // ignore
       }
       xhr.upload.onprogress = (evt) => {
         if (evt.lengthComputable) {
@@ -85,12 +84,12 @@ export default function MinioImageUploader({
           } else {
             reject(new Error(data.error || `Upload failed (${xhr.status})`));
           }
-        } catch (err) {
-          reject(err);
+        } catch {
+          reject(new Error(`Upload failed (${xhr.status}): unexpected server response`));
         }
       };
-      xhr.onerror = () => reject(new Error('Network error during MinIO object upload'));
-      xhr.send(file);
+      xhr.onerror = () => reject(new Error('Network error during image upload'));
+      xhr.send(formData);
     });
   };
 

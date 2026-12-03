@@ -151,7 +151,27 @@ class LipilaClient:
     def _safe_json(self, r: httpx.Response) -> dict:
         try:
             data = r.json()
-            return data if isinstance(data, dict) else {"data": data}
+            if not isinstance(data, dict):
+                return {"data": data}
+            if r.status_code >= 400:
+                errs = data.get("errors")
+                detail = ""
+                if isinstance(errs, dict):
+                    parts = []
+                    for k, v in errs.items():
+                        msg = ", ".join(str(x) for x in v) if isinstance(v, list) else str(v)
+                        parts.append(f"{k}: {msg}")
+                    detail = "; ".join(parts)
+                elif isinstance(errs, list):
+                    detail = "; ".join(str(x) for x in errs)
+                elif errs:
+                    detail = str(errs)
+                base_msg = data.get("message") or data.get("title") or f"HTTP {r.status_code}"
+                if detail:
+                    data["message"] = f"{base_msg} ({detail})"
+                elif not data.get("message"):
+                    data["message"] = base_msg
+            return data
         except Exception:
             return {"message": r.text.strip() or f"HTTP {r.status_code}"}
 

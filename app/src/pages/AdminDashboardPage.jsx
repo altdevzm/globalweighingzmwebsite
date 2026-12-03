@@ -444,6 +444,15 @@ export default function AdminDashboardPage() {
   }, []);
 
   const loadAllAdminData = useCallback(async () => {
+    const pendingInvite = new URLSearchParams(window.location.search).get('invite');
+    if (pendingInvite) {
+      localStorage.removeItem('gw_admin_token');
+      localStorage.removeItem('gw_admin_refresh_token');
+      setCurrentUser(null);
+      setAuthChecked(true);
+      setLoading(false);
+      return;
+    }
     const token = localStorage.getItem('gw_admin_token');
     if (!token) {
       setCurrentUser(null);

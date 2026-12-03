@@ -24,6 +24,30 @@ def normalize_zambia_phone(phone: str) -> str:
     return digits or "260972483006"
 
 
+def classify_lipila_failure(message: str = "", status_str: str = "") -> tuple[str, str]:
+    """Maps Lipila/MNO failure messages and statuses to clear customer-facing error codes & messages."""
+    raw = (message or "").strip()
+    upper = f"{raw} {status_str or ''}".upper()
+    if any(k in upper for k in ("LOW_BALANCE", "INSUFFICIENT", "PAYEE_LIMIT", "NOT_ALLOWED", "BALANCE")):
+        return (
+            "INSUFFICIENT_FUNDS",
+            "Insufficient Mobile Money balance or transaction limit reached. Please top up your wallet and try again.",
+        )
+    if any(k in upper for k in ("DIDN'T ENTER THE PIN", "DID NOT ENTER", "TIMEOUT", "TIMED OUT", "EXPIRED")):
+        return (
+            "TIMEOUT",
+            "Payment prompt timed out because the Mobile Money PIN was not entered in time. Please try again.",
+        )
+    if any(k in upper for k in ("CANCEL", "REJECT", "DECLIN", "ABORT")):
+        return (
+            "CANCELLED",
+            "Payment was cancelled or declined on your mobile phone. Please try again when ready.",
+        )
+    if raw:
+        return ("FAILED", f"Mobile Money payment could not be completed: {raw}")
+    return ("FAILED", "Mobile Money payment failed or was not completed. Please try again.")
+
+
 def detect_mno_payment_type(phone: str, payment_method: str = "") -> str:
     pm = (payment_method or "").lower()
     if "card" in pm or "visa" in pm or "mastercard" in pm:

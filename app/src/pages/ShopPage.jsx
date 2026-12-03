@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest, formatZMW } from '../services/api';
 import { useCart } from '../context/CartContext';
 import { useActionFeedback } from '../context/ActionFeedbackContext';
@@ -8,6 +8,7 @@ import { downloadProductDatasheet } from '../utils/datasheetGenerator';
 import { applyPageSEO, buildAbsoluteUrl, buildProductSchema, initAnalytics, trackSeoEvent } from '../utils/seo';
 
 export default function ShopPage({ onOpenQuote }) {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { notifyAction, confirmAction } = useActionFeedback();
   const {
@@ -90,6 +91,10 @@ export default function ShopPage({ onOpenQuote }) {
   const [orderError, setOrderError] = useState('');
   const [lipilaPolling, setLipilaPolling] = useState(false);
   const [lipilaStatusMsg, setLipilaStatusMsg] = useState('');
+  const [lipilaFailureCode, setLipilaFailureCode] = useState(null);
+  const [lipilaWaitSeconds, setLipilaWaitSeconds] = useState(120);
+  const [lipilaTimedOut, setLipilaTimedOut] = useState(false);
+  const [homeRedirectSeconds, setHomeRedirectSeconds] = useState(null);
 
   const handleCheckLipilaStatus = async (refId, silent = false) => {
     if (!refId) return;
@@ -99,21 +104,34 @@ export default function ShopPage({ onOpenQuote }) {
     }
     try {
       const res = await apiRequest(`/public/payments/lipila/status/${encodeURIComponent(refId)}`);
-      if (!silent || res.payment_status === 'Paid' || res.status === 'Successful' || res.status === 'Failed') {
+      if (!silent || res.payment_status === 'Paid' || res.status === 'Successful' || res.payment_status === 'Failed' || res.status === 'Failed') {
         setLipilaStatusMsg(res.message || `Status: ${res.status}`);
       }
       if (res.payment_status === 'Paid' || res.status === 'Successful') {
+        setLipilaTimedOut(false);
+        setLipilaFailureCode(null);
+        clearCart();
+        setAppliedCoupon(null);
         setCreatedOrder((prev) =>
           prev
-            ? { ...prev, payment_status: 'Paid', order_status: res.order_status || 'Confirmed' }
+            ? {
+                ...prev,
+                payment_status: 'Paid',
+                order_status: res.order_status || 'Confirmed',
+                tracking_number: res.tracking_number || prev.tracking_number,
+              }
             : prev
         );
+        setHomeRedirectSeconds(5);
         notifyAction({
-          title: 'Payment Confirmed',
+          title: 'Payment Complete & Order Confirmed',
           message: `Lipila payment verified for order ${res.order_number || ''}!`,
           category: 'submitted',
         });
       } else if (res.payment_status === 'Failed' || res.status === 'Failed') {
+        setLipilaTimedOut(false);
+        setLipilaFailureCode(res.failure_code || 'FAILED');
+        setLipilaStatusMsg(res.message || 'Mobile Money payment failed.');
         setCreatedOrder((prev) => (prev ? { ...prev, payment_status: 'Failed' } : prev));
       }
     } catch (err) {
@@ -122,6 +140,55 @@ export default function ShopPage({ onOpenQuote }) {
       if (!silent) setLipilaPolling(false);
     }
   };
+
+  // Real-time automatic Lipila status listener while awaiting customer PIN confirmation
+  useEffect(() => {
+    if (
+      !checkoutOpen ||
+      !createdOrder ||
+      createdOrder.payment_status !== 'Pending' ||
+      !createdOrder.payment_reference ||
+      lipilaTimedOut
+    ) {
+      return undefined;
+    }
+    const pollId = setInterval(() => {
+      handleCheckLipilaStatus(createdOrder.payment_reference, true);
+    }, 3000);
+    const tickId = setInterval(() => {
+      setLipilaWaitSeconds((prev) => {
+        if (prev <= 1) {
+          setLipilaTimedOut(true);
+          setLipilaFailureCode('TIMEOUT');
+          setLipilaStatusMsg(
+            'Payment prompt timed out on your phone. If you entered your PIN late, click "Check Payment Status", or try again.'
+          );
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => {
+      clearInterval(pollId);
+      clearInterval(tickId);
+    };
+  }, [checkoutOpen, createdOrder?.payment_reference, createdOrder?.payment_status, lipilaTimedOut]);
+
+  // Auto-redirect back to homepage after payment is confirmed
+  useEffect(() => {
+    if (homeRedirectSeconds === null) return undefined;
+    if (homeRedirectSeconds <= 0) {
+      setCheckoutOpen(false);
+      setCreatedOrder(null);
+      setHomeRedirectSeconds(null);
+      navigate('/');
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setHomeRedirectSeconds((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [homeRedirectSeconds, navigate]);
 
   const handleSandboxCompletePayment = async (refId) => {
     if (!refId) return;
@@ -527,14 +594,28 @@ export default function ShopPage({ onOpenQuote }) {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      setLipilaWaitSeconds(120);
+      setLipilaTimedOut(false);
+      setLipilaFailureCode(null);
+      setLipilaStatusMsg('');
+      setHomeRedirectSeconds(null);
       setCreatedOrder(orderRes);
-      clearCart();
-      setAppliedCoupon(null);
-      notifyAction({
-        title: `Order Submitted (${orderRes.order_number})`,
-        message: `Thank you ${orderRes.customer_name}! Your order for ${formatZMW(orderRes.total_amount)} has been submitted.`,
-        category: 'submitted',
-      });
+      if (orderRes.payment_status === 'Paid') {
+        clearCart();
+        setAppliedCoupon(null);
+        setHomeRedirectSeconds(5);
+        notifyAction({
+          title: `Order Confirmed (${orderRes.order_number})`,
+          message: `Payment verified for ${formatZMW(orderRes.total_amount)}.`,
+          category: 'submitted',
+        });
+      } else {
+        notifyAction({
+          title: 'Payment Prompt Sent',
+          message: `Approve the ${orderRes.payment_method} prompt on your phone to confirm order ${orderRes.order_number}.`,
+          category: 'submitted',
+        });
+      }
     } catch (err) {
       setOrderError(err.message);
       notifyAction({
@@ -2077,32 +2158,92 @@ export default function ShopPage({ onOpenQuote }) {
 
             {createdOrder ? (
               <div className="gw-quote-success py-3">
-                <div className="gw-quote-success-icon">
-                  <i className="fas fa-check-circle"></i>
-                </div>
-                <h3>Order Confirmed: {createdOrder.order_number}</h3>
-                <p className="mt-2">
-                  Thank you, <strong>{createdOrder.customer_name}</strong>! Your order has been recorded in our enterprise database, stock has been reserved, and payment reference{' '}
-                  <code>{createdOrder.payment_reference}</code> ({createdOrder.payment_status}) has been logged.
-                </p>
+                {createdOrder.payment_status === 'Paid' ? (
+                  <>
+                    <div className="gw-quote-success-icon">
+                      <i className="fas fa-check-circle"></i>
+                    </div>
+                    <h3>Payment Complete &amp; Order Confirmed: {createdOrder.order_number}</h3>
+                    <p className="mt-2">
+                      Thank you, <strong>{createdOrder.customer_name}</strong>! Your payment has been verified and your order is now confirmed for dispatch.
+                    </p>
+                  </>
+                ) : createdOrder.payment_status === 'Failed' ? (
+                  <>
+                    <div className="gw-quote-success-icon text-danger" style={{ background: 'rgba(220,53,69,0.12)' }}>
+                      <i className="fas fa-exclamation-triangle text-danger"></i>
+                    </div>
+                    <h3 className="text-danger">
+                      {lipilaFailureCode === 'INSUFFICIENT_FUNDS'
+                        ? 'Insufficient Mobile Money Balance'
+                        : lipilaFailureCode === 'CANCELLED'
+                          ? 'Payment Cancelled'
+                          : lipilaFailureCode === 'TIMEOUT'
+                            ? 'Payment Prompt Timed Out'
+                            : 'Payment Not Completed'}
+                    </h3>
+                    <p className="mt-2">
+                      Order reference <code>{createdOrder.order_number}</code> could not be confirmed because the payment was not completed.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="gw-quote-success-icon" style={{ background: 'rgba(245,158,11,0.14)', color: '#f59e0b' }}>
+                      <i className={lipilaTimedOut ? 'fas fa-clock' : 'fas fa-mobile-alt fa-beat'}></i>
+                    </div>
+                    <h3>{lipilaTimedOut ? 'Payment Prompt Timed Out' : 'Awaiting Payment Confirmation'}</h3>
+                    <p className="mt-2">
+                      {lipilaTimedOut ? (
+                        <>
+                          We did not receive your Mobile Money PIN confirmation in time for{' '}
+                          <strong>{formatZMW(createdOrder.total_amount)}</strong>. If you approved it late, click{' '}
+                          <strong>Check Payment Status</strong> below.
+                        </>
+                      ) : (
+                        <>
+                          A payment prompt for <strong>{formatZMW(createdOrder.total_amount)}</strong> has been sent to your phone.
+                          Please enter your Mobile Money PIN to confirm — your tracking number will be issued automatically once payment succeeds.
+                        </>
+                      )}
+                    </p>
+                  </>
+                )}
 
                 <div className="gw-order-receipt-box text-start my-3 p-3">
                   <div className="row g-2 small">
                     <div className="col-sm-6">
-                      <strong>Order Number:</strong> {createdOrder.order_number}
+                      <strong>Order Reference:</strong> {createdOrder.order_number}
                     </div>
-                    <div className="col-sm-6">
-                      <strong>Tracking Number:</strong> {createdOrder.tracking_number}
-                    </div>
+                    {createdOrder.payment_status === 'Paid' ? (
+                      <div className="col-sm-6">
+                        <strong>Tracking Number:</strong>{' '}
+                        <span className="fw-bold text-success">{createdOrder.tracking_number}</span>
+                      </div>
+                    ) : (
+                      <div className="col-sm-6">
+                        <strong>Tracking Number:</strong>{' '}
+                        <span className="text-muted">Issued after payment confirmation</span>
+                      </div>
+                    )}
                     <div className="col-sm-6">
                       <strong>Payment Method:</strong> {createdOrder.payment_method}
                     </div>
                     <div className="col-sm-6">
                       <strong>Payment Status:</strong>{' '}
-                      <span className="fw-bold text-danger">{createdOrder.payment_status}</span>
+                      <span
+                        className={`fw-bold ${
+                          createdOrder.payment_status === 'Paid'
+                            ? 'text-success'
+                            : createdOrder.payment_status === 'Failed'
+                              ? 'text-danger'
+                              : 'text-warning'
+                        }`}
+                      >
+                        {createdOrder.payment_status}
+                      </span>
                     </div>
                     <div className="col-sm-6">
-                      <strong>Lipila Reference ID:</strong>{' '}
+                      <strong>Payment Reference:</strong>{' '}
                       <code>{createdOrder.payment_reference}</code>
                     </div>
                     <div className="col-sm-6">
@@ -2111,27 +2252,40 @@ export default function ShopPage({ onOpenQuote }) {
                   </div>
                 </div>
 
-                {/* Lipila Payment Instructions (Mobile Money PIN Prompt / USSD / Card Redirect) */}
-                {createdOrder.lipila && (
+                {/* Lipila Payment Status & Real-Time Listener */}
+                {createdOrder.lipila && createdOrder.payment_status !== 'Paid' && (
                   <div className="gw-checkout-summary-box text-start my-3">
                     <div className="d-flex justify-content-between align-items-center mb-2">
                       <strong>
-                        <i className="fas fa-bolt text-danger me-2"></i>
-                        Lipila Payment Gateway ({createdOrder.lipila.paymentType || createdOrder.payment_method})
+                        <i className="fas fa-shield-alt text-danger me-2"></i>
+                        Lipila Secure Checkout ({createdOrder.lipila.paymentType || createdOrder.payment_method})
                       </strong>
                       <span className="gw-badge-dark">
-                        {createdOrder.lipila.mode === 'live_api' ? 'LIVE / SANDBOX API' : 'SANDBOX READY'}
+                        {createdOrder.payment_status === 'Pending' && !lipilaTimedOut
+                          ? `LISTENING (${lipilaWaitSeconds}s)`
+                          : 'SECURED BY LIPILA'}
                       </span>
                     </div>
-                    <p className="small mb-2">{createdOrder.lipila.message}</p>
-                    {createdOrder.lipila.ussdFallback && (
+                    {createdOrder.payment_status === 'Pending' && !lipilaTimedOut && (
+                      <p className="small mb-2 text-info">
+                        <i className="fas fa-spinner fa-spin me-2"></i>
+                        Listening in real time for your Mobile Money confirmation...
+                      </p>
+                    )}
+                    {lipilaStatusMsg && (
+                      <div
+                        className={`alert ${
+                          createdOrder.payment_status === 'Failed' || lipilaTimedOut ? 'alert-danger' : 'alert-info'
+                        } py-2 px-3 small mb-2`}
+                      >
+                        {lipilaStatusMsg}
+                      </div>
+                    )}
+                    {createdOrder.payment_status === 'Pending' && createdOrder.lipila.ussdFallback && (
                       <p className="small mb-2">
                         <strong>Offline USSD Fallback (MTN / Airtel / Zamtel):</strong> Dial{' '}
                         <code>{createdOrder.lipila.ussdFallback}</code>
                       </p>
-                    )}
-                    {lipilaStatusMsg && (
-                      <div className="alert alert-info py-1 px-2 small mb-2">{lipilaStatusMsg}</div>
                     )}
                     <div className="d-flex flex-wrap gap-2 mt-2">
                       {createdOrder.lipila.cardRedirectionUrl && createdOrder.payment_status === 'Pending' && (
@@ -2141,7 +2295,7 @@ export default function ShopPage({ onOpenQuote }) {
                           rel="noreferrer"
                           className="theme-btn border-0"
                         >
-                          <span>Proceed to Secure Lipila Card Checkout</span>
+                          <span>Proceed to Secure Card Checkout</span>
                           <IconArrowRight size={15} />
                         </a>
                       )}
@@ -2154,7 +2308,7 @@ export default function ShopPage({ onOpenQuote }) {
                             onClick={() => handleSandboxCompletePayment(createdOrder.payment_reference)}
                           >
                             <i className="fas fa-check-circle me-1"></i>
-                            <span>Confirm Test Payment (Sandbox)</span>
+                            <span>Confirm Test Payment</span>
                           </button>
                         )}
                       {createdOrder.payment_status === 'Pending' && (
@@ -2165,33 +2319,72 @@ export default function ShopPage({ onOpenQuote }) {
                           onClick={() => handleCheckLipilaStatus(createdOrder.payment_reference)}
                         >
                           <i className="fas fa-sync-alt me-2"></i>
-                          {lipilaPolling ? 'Checking Lipila Status...' : 'Check Payment Status'}
+                          {lipilaPolling ? 'Checking Status...' : 'Check Payment Status'}
                         </button>
                       )}
                     </div>
                   </div>
                 )}
 
-                <div className="d-flex flex-wrap justify-content-center gap-3 mt-4">
-                  <button
-                    type="button"
-                    className="theme-btn border-0"
-                    onClick={() => {
-                      setOrderTrackerInput(createdOrder.order_number);
-                      setCheckoutOpen(false);
-                    }}
-                  >
-                    <span>Track My Order ({createdOrder.order_number})</span>
-                    <IconArrowRight size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="gw-btn-outline"
-                    onClick={() => setCheckoutOpen(false)}
-                  >
-                    Continue Shopping
-                  </button>
-                </div>
+                {createdOrder.payment_status === 'Paid' ? (
+                  <>
+                    {homeRedirectSeconds !== null && (
+                      <div className="alert alert-success py-2 px-3 small mb-3">
+                        <i className="fas fa-home me-2"></i>
+                        Payment confirmed! Returning to homepage in <strong>{homeRedirectSeconds}s</strong>...
+                      </div>
+                    )}
+                    <div className="d-flex flex-wrap justify-content-center gap-3 mt-4">
+                      <button
+                        type="button"
+                        className="theme-btn border-0"
+                        onClick={() => {
+                          setHomeRedirectSeconds(null);
+                          setCheckoutOpen(false);
+                          navigate('/');
+                        }}
+                      >
+                        <span>Return to Homepage Now</span>
+                        <IconArrowRight size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="gw-btn-outline"
+                        onClick={() => {
+                          setHomeRedirectSeconds(null);
+                          setOrderTrackerInput(createdOrder.order_number);
+                          setCheckoutOpen(false);
+                        }}
+                      >
+                        Track My Order ({createdOrder.order_number})
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="d-flex flex-wrap justify-content-center gap-3 mt-4">
+                    <button
+                      type="button"
+                      className="theme-btn border-0"
+                      onClick={() => {
+                        setCreatedOrder(null);
+                        setLipilaFailureCode(null);
+                        setLipilaStatusMsg('');
+                        setLipilaTimedOut(false);
+                        setLipilaWaitSeconds(120);
+                      }}
+                    >
+                      <span>Try Again / Change Payment Method</span>
+                      <IconArrowRight size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="gw-btn-outline"
+                      onClick={() => setCheckoutOpen(false)}
+                    >
+                      Close
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <>

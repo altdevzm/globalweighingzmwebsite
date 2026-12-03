@@ -121,6 +121,7 @@ from integrations.lipila import (
     build_lipila_webhook_signature,
     mask_secret,
     normalize_zambia_phone,
+    classify_lipila_failure,
 )
 
 DEFAULT_LIPILA_DEMO_WEBHOOK_SECRET = base64.b64encode(b"gwe-zambia-lipila-hmac-32bytekey").decode("ascii")
@@ -2642,6 +2643,8 @@ async def api_orders_list_or_create(request: Request):
         except Exception:
             pass
         serialized = serialize_order(order_obj)
+        if order_obj.payment_status != "Paid":
+            serialized["tracking_number"] = None
         if lipila_resp:
             serialized["lipila"] = lipila_resp
             cache.set(f"lipila_tx:{pay_ref}", lipila_resp, ttl=86400)
@@ -5545,12 +5548,14 @@ def _apply_lipila_settlement_to_order(db, reference_id: str, status_str: str, pa
     now_iso = utc_now_iso()
 
     if normalized in ("successful", "success", "paid", "completed"):
+        if order and order.payment_status == "Paid":
+            return order, tx
         if tx:
             tx.status = "Verified"
             tx.verified_by = f"Lipila Webhook ({external_id or payment_type or 'Verified'})"
         if order:
             order.payment_status = "Paid"
-            if order.order_status == "Pending Payment":
+            if order.order_status in ("Pending Payment", "Payment Failed"):
                 order.order_status = "Confirmed"
             tl = json.loads(order.timeline_json or "[]")
             tl.append({
@@ -5572,22 +5577,47 @@ def _apply_lipila_settlement_to_order(db, reference_id: str, status_str: str, pa
                 )
             )
             record_audit(db, None, "Lipila Payment Confirmed", "Payments", order.order_number, f"Ref: {reference_id} | ExtID: {external_id}")
-    elif normalized in ("failed", "cancelled", "rejected"):
+    elif normalized in ("failed", "cancelled", "rejected", "expired", "timeout"):
+        if order and order.payment_status in ("Paid", "Failed"):
+            return order, tx
+        _, friendly_msg = classify_lipila_failure(message, status_str)
         if tx:
             tx.status = "Failed"
-            tx.verified_by = f"Lipila Callback ({message or 'Failed'})"
+            tx.verified_by = f"Lipila Callback ({message or status_str or 'Failed'})"
         if order:
             order.payment_status = "Failed"
+            if order.order_status == "Pending Payment":
+                order.order_status = "Payment Failed"
+            # Restore reserved stock so failed/cancelled attempts do not hold inventory
+            for oi in db.query(OrderItem).filter(OrderItem.order_id == order.id).all():
+                prod = db.query(Product).filter(Product.id == oi.product_id).first()
+                if prod:
+                    prev_stock = prod.stock_quantity
+                    prod.stock_quantity = prev_stock + oi.quantity
+                    _sync_warehouse_stock(db, prod.id, 1, oi.quantity)
+                    db.add(
+                        InventoryMovement(
+                            product_id=prod.id,
+                            warehouse_id=1,
+                            movement_type="order_restoration",
+                            quantity_change=oi.quantity,
+                            previous_quantity=prev_stock,
+                            new_quantity=prod.stock_quantity,
+                            reason=f"Restored after failed payment on Order {order.order_number}",
+                            reference=order.order_number,
+                            performed_by="Lipila Payment Gateway",
+                        )
+                    )
             tl = json.loads(order.timeline_json or "[]")
             tl.append({
                 "status": "Payment Failed (Lipila)",
                 "timestamp": now_iso,
                 "actor": "Lipila Payment Gateway",
-                "note": message or "Customer did not complete PIN or insufficient balance.",
+                "note": friendly_msg,
             })
             order.timeline_json = json.dumps(tl)
             order.updated_at = now_iso
-            record_audit(db, None, "Lipila Payment Failed", "Payments", order.order_number, f"Ref: {reference_id} | Reason: {message}")
+            record_audit(db, None, "Lipila Payment Failed", "Payments", order.order_number, f"Ref: {reference_id} | Reason: {message or status_str}")
 
     db.commit()
     if normalized in ("successful", "success", "paid", "completed") and order:
@@ -5618,16 +5648,55 @@ async def api_public_lipila_status(request: Request):
             return JSONResponse({
                 "referenceId": reference_id,
                 "order_number": order.order_number,
+                "tracking_number": order.tracking_number,
                 "status": "Successful",
                 "payment_status": "Paid",
                 "order_status": order.order_status,
                 "message": "Payment completed and verified via Lipila.",
             })
 
+        if order.payment_status == "Failed":
+            tl = json.loads(order.timeline_json or "[]")
+            last_note = next((item.get("note", "") for item in reversed(tl) if "Failed" in (item.get("status") or "")), "")
+            failure_code, friendly_msg = classify_lipila_failure(last_note, "Failed")
+            return JSONResponse({
+                "referenceId": reference_id,
+                "order_number": order.order_number,
+                "status": "Failed",
+                "payment_status": "Failed",
+                "order_status": order.order_status,
+                "failure_code": failure_code,
+                "message": friendly_msg,
+            })
+
         lipila = get_lipila_client(db)
         status_resp = lipila.check_collection_status(reference_id)
         remote_status = status_resp.get("status", "Pending")
-        if (remote_status or "").strip().lower() in (
+        remote_norm = (remote_status or "").strip().lower()
+
+        if remote_norm in ("successful", "success", "paid", "completed"):
+            # Verify currency & amount against order total before marking Paid
+            resp_currency = (status_resp.get("currency") or "ZMW").upper()
+            if resp_currency != "ZMW":
+                return JSONResponse({"error": "Invalid payment currency"}, status_code=400)
+            if status_resp.get("amount") is not None:
+                try:
+                    paid_amt = float(status_resp.get("amount"))
+                    if paid_amt + 0.01 < float(order.total_amount or 0):
+                        record_audit(
+                            db,
+                            None,
+                            "Lipila Status Check Underpayment Blocked",
+                            "Security / Payments",
+                            order.order_number,
+                            f"Expected {order.total_amount}, received {paid_amt}",
+                        )
+                        db.commit()
+                        return JSONResponse({"error": "Payment amount does not match order total"}, status_code=400)
+                except (TypeError, ValueError):
+                    return JSONResponse({"error": "Invalid payment amount"}, status_code=400)
+
+        if remote_norm in (
             "successful",
             "success",
             "paid",
@@ -5635,6 +5704,8 @@ async def api_public_lipila_status(request: Request):
             "failed",
             "cancelled",
             "rejected",
+            "expired",
+            "timeout",
         ):
             _apply_lipila_settlement_to_order(
                 db,
@@ -5646,16 +5717,24 @@ async def api_public_lipila_status(request: Request):
             )
             db.refresh(order)
 
+        failure_code = None
+        friendly_msg = status_resp.get("message") or "Awaiting customer PIN confirmation."
+        if order.payment_status == "Failed":
+            failure_code, friendly_msg = classify_lipila_failure(status_resp.get("message", ""), remote_status)
+        elif order.payment_status == "Paid":
+            friendly_msg = "Payment completed and verified via Lipila."
+
         return JSONResponse({
             "referenceId": reference_id,
             "order_number": order.order_number,
+            "tracking_number": order.tracking_number if order.payment_status == "Paid" else None,
             "status": remote_status,
             "payment_status": order.payment_status,
             "order_status": order.order_status,
+            "failure_code": failure_code,
             "paymentType": status_resp.get("paymentType") or order.payment_method,
             "externalId": status_resp.get("externalId"),
-            "message": status_resp.get("message") or "Awaiting customer PIN confirmation.",
-            "mode": status_resp.get("mode"),
+            "message": friendly_msg,
         })
     finally:
         db.close()

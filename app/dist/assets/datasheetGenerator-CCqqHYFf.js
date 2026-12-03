@@ -1,12 +1,12 @@
-import{C as i}from"./index-D4rpfpB5.js";function d(e){const a=typeof window<"u"?window.location.origin:"",t=e.image.startsWith("http")?e.image:`${a}${e.image}`,s=`${a}/assets/img/logo100-1.png`,o=(e.technicalSpecs||[]).map(n=>`
+import{C as a}from"./index-Tvw2LxXB.js";function l(e){const t=typeof window<"u"?window.location.origin:"",i=e.image.startsWith("http")?e.image:`${t}${e.image}`,s=`${t}/assets/img/logo100-1.png`,o=(e.technicalSpecs||[]).map(n=>`
       <tr>
         <th>${n.label}</th>
         <td>${n.value}</td>
-      </tr>`).join(""),r=(e.features||[]).map(n=>`<li>${n}</li>`).join(""),l=(e.applications||[]).map(n=>`<li>${n}</li>`).join("");return`<!DOCTYPE html>
+      </tr>`).join(""),d=(e.features||[]).map(n=>`<li>${n}</li>`).join(""),r=(e.applications||[]).map(n=>`<li>${n}</li>`).join("");return`<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>${e.title} — Technical Specification Datasheet | ${i.name}</title>
+  <title>${e.title} — Technical Specification Datasheet | ${a.name}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -166,7 +166,7 @@ import{C as i}from"./index-D4rpfpB5.js";function d(e){const a=typeof window<"u"?
   </div>
   <div class="sheet">
     <div class="header">
-      <img src="${s}" alt="${i.name}" />
+      <img src="${s}" alt="${a.name}" />
       <div class="doc-meta">
         <strong>Technical Specification Datasheet</strong>
         <div>Document Ref: ${e.modelCode||e.id.toUpperCase()}</div>
@@ -176,7 +176,7 @@ import{C as i}from"./index-D4rpfpB5.js";function d(e){const a=typeof window<"u"?
 
     <div class="hero">
       <div class="hero-img">
-        <img src="${t}" alt="${e.title}" />
+        <img src="${i}" alt="${e.title}" />
       </div>
       <div>
         <div class="badge-row">
@@ -199,24 +199,24 @@ import{C as i}from"./index-D4rpfpB5.js";function d(e){const a=typeof window<"u"?
     <div class="two-col">
       <div>
         <h2>Key Features &amp; Engineering</h2>
-        <ul>${r}</ul>
+        <ul>${d}</ul>
       </div>
       <div>
         <h2>Industry Applications</h2>
-        <ul>${l}</ul>
+        <ul>${r}</ul>
       </div>
     </div>
 
     <div class="footer">
       <div>
-        <strong>${i.name}</strong><br />
-        ${i.fullAddress} | Branches: Lusaka, Kitwe, Ndola, Choma
+        <strong>${a.name}</strong><br />
+        ${a.fullAddress} | Branches: Lusaka, Kitwe, Ndola, Choma
       </div>
       <div style="text-align:right;">
-        <strong>Tel:</strong> ${i.phonePrimary} / ${i.phoneMobile}<br />
-        <strong>Email:</strong> ${i.email} | www.globalweighing.co.zm
+        <strong>Tel:</strong> ${a.phonePrimary} / ${a.phoneMobile}<br />
+        <strong>Email:</strong> ${a.email} | www.globalweighing.co.zm
       </div>
     </div>
   </div>
 </body>
-</html>`}function c(e){const a=d(e),t=new Blob([a],{type:"text/html;charset=utf-8"}),s=URL.createObjectURL(t),o=document.createElement("a");o.href=s,o.download=`Global-Weighing-${e.id}-Datasheet.html`,document.body.appendChild(o),o.click(),document.body.removeChild(o),setTimeout(()=>URL.revokeObjectURL(s),1e3)}function g(e){const a=d(e),t=window.open("","_blank");t&&(t.document.open(),t.document.write(a),t.document.close())}export{c as d,g as p};
+</html>`}async function g(e){try{const t=await fetch("/api/v1/public/datasheet.pdf",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(e||{})});if(!t.ok)throw new Error("Failed to generate PDF datasheet");const i=await t.blob(),s=URL.createObjectURL(i),o=document.createElement("a"),d=((e==null?void 0:e.modelCode)||(e==null?void 0:e.id)||"product").toString().replace(/[^a-zA-Z0-9_-]+/g,"-");o.href=s,o.download=`Global-Weighing-${d}-Datasheet.pdf`,document.body.appendChild(o),o.click(),document.body.removeChild(o),setTimeout(()=>URL.revokeObjectURL(s),1500)}catch{p(e)}}function p(e){const t=l(e),i=window.open("","_blank");i&&(i.document.open(),i.document.write(t),i.document.close())}export{g as d};

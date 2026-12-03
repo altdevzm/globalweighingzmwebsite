@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiRequest, formatZMW } from '../services/api';
 import { useTheme } from '../context/ThemeContext';
@@ -547,6 +547,46 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     loadAllAdminData();
   }, [loadAllAdminData]);
+
+  // Live Notification & Dashboard Auto-Refresh (polls every 10s when tab is active)
+  const lastSeenNotifIdRef = useRef(0);
+  useEffect(() => {
+    if (!currentUser) return undefined;
+    const maxExisting = notifications.reduce((mx, n) => Math.max(mx, Number(n.id || 0)), 0);
+    if (maxExisting > lastSeenNotifIdRef.current) {
+      lastSeenNotifIdRef.current = maxExisting;
+    }
+
+    const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        const latest = await apiRequest('/notifications');
+        if (!Array.isArray(latest)) return;
+        setNotifications(latest);
+        const newestId = latest.reduce((mx, n) => Math.max(mx, Number(n.id || 0)), 0);
+        if (lastSeenNotifIdRef.current > 0 && newestId > lastSeenNotifIdRef.current) {
+          const fresh = latest.filter((n) => Number(n.id || 0) > lastSeenNotifIdRef.current);
+          lastSeenNotifIdRef.current = newestId;
+          const top = fresh[0];
+          if (top) {
+            notifyAction({
+              title: top.title || 'New Storefront Activity',
+              message: top.message || 'Dashboard updated automatically.',
+              category: top.category === 'payment' || top.category === 'order' ? 'created' : 'info',
+            });
+          }
+          loadAllAdminData();
+        } else if (lastSeenNotifIdRef.current === 0 && newestId > 0) {
+          lastSeenNotifIdRef.current = newestId;
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+
+    const timer = setInterval(poll, 10000);
+    return () => clearInterval(timer);
+  }, [currentUser, notifications, notifyAction, loadAllAdminData]);
 
   const buildOverviewPath = useCallback(() => {
     const map = {

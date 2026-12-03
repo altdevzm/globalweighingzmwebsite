@@ -3628,6 +3628,16 @@ async def api_public_reviews(request: Request):
             admin_reply="",
         )
         db.add(r)
+        db.add(
+            Notification(
+                category="review",
+                severity="info",
+                title=f"New {rating}★ Review — {r.product_name}",
+                message=f"{cname} submitted a customer review awaiting moderation.",
+                link="/admin?tab=reviews",
+                is_read=False,
+            )
+        )
         db.commit()
         db.refresh(r)
         return JSONResponse({"success": True, "id": r.id, "status": r.status}, status_code=201)

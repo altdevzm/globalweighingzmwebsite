@@ -1,4 +1,4 @@
-import{C as i}from"./index-CX0_yqQQ.js";function d(e){const a=typeof window<"u"?window.location.origin:"",t=e.image.startsWith("http")?e.image:`${a}${e.image}`,s=`${a}/assets/img/logo100-1.png`,o=(e.technicalSpecs||[]).map(n=>`
+import{C as i}from"./index-D4rpfpB5.js";function d(e){const a=typeof window<"u"?window.location.origin:"",t=e.image.startsWith("http")?e.image:`${a}${e.image}`,s=`${a}/assets/img/logo100-1.png`,o=(e.technicalSpecs||[]).map(n=>`
       <tr>
         <th>${n.label}</th>
         <td>${n.value}</td>

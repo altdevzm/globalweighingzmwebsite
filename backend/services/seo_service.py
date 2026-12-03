@@ -102,6 +102,8 @@ def ensure_seo_schema_and_defaults(db: Session):
         "ALTER TABLE products ADD COLUMN image_alt VARCHAR(220) DEFAULT ''",
         "ALTER TABLE products ADD COLUMN canonical_url VARCHAR(320) DEFAULT ''",
         "ALTER TABLE products ADD COLUMN product_condition VARCHAR(40) DEFAULT 'NewCondition'",
+        "ALTER TABLE promotion_rules ADD COLUMN eligible_product_ids TEXT DEFAULT '[]'",
+        "ALTER TABLE orders ADD COLUMN campaign_id INTEGER",
     ]
     for stmt in alter_statements:
         try:

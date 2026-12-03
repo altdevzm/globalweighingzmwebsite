@@ -276,6 +276,9 @@ export default function AdminDashboardPage() {
     discount_type: 'percentage',
     discount_value: 10,
     min_order_zmw: 5000,
+    usage_limit: 100,
+    start_date: new Date().toISOString().slice(0, 10),
+    expiry_date: '2027-06-30',
     is_active: true,
   });
 
@@ -337,8 +340,11 @@ export default function AdminDashboardPage() {
     target_categories: '',
     discount_summary: '',
     budget_zmw: 0,
+    start_date: new Date().toISOString().slice(0, 10),
+    end_date: '2027-03-31',
     status: 'Active',
   });
+  const [promoProductSearch, setPromoProductSearch] = useState('');
   const [newPromoForm, setNewPromoForm] = useState({
     id: null,
     name: '',
@@ -347,6 +353,9 @@ export default function AdminDashboardPage() {
     discount_value: 10,
     min_purchase_zmw: 0,
     eligible_category: 'All',
+    eligible_product_ids: [],
+    start_date: new Date().toISOString().slice(0, 10),
+    end_date: '2027-03-31',
     status: 'Active',
   });
   const [newSubscriberForm, setNewSubscriberForm] = useState({
@@ -5215,25 +5224,32 @@ export default function AdminDashboardPage() {
                 <div className="gwe-panel">
                   <div className="gwe-panel-header">
                     <div>
-                      <h5>Promotional Rules &amp; Automatic Discounts ({(marketingData?.promotions || []).length})</h5>
-                      <small>Configure automatic category &amp; bulk purchase promotions across the storefront</small>
+                      <h5>Promotional Rules &amp; Product-Specific Discounts ({(marketingData?.promotions || []).length})</h5>
+                      <small>Select the exact products (or category fallback) to promote with automatic checkout discounts</small>
                     </div>
                   </div>
                   <form
-                    className="row g-2 mb-3 p-2 gwe-flat-box"
+                    className="row g-2 mb-3 p-3 gwe-flat-box"
                     onSubmit={async (e) => {
                       e.preventDefault();
                       try {
+                        const payload = {
+                          ...newPromoForm,
+                          eligible_category:
+                            (newPromoForm.eligible_product_ids || []).length > 0
+                              ? `${newPromoForm.eligible_product_ids.length} Selected Product(s)`
+                              : newPromoForm.eligible_category || 'All',
+                        };
                         if (newPromoForm.id) {
                           await apiRequest(`/marketing/promotion/${newPromoForm.id}`, {
                             method: 'PUT',
-                            body: JSON.stringify(newPromoForm),
+                            body: JSON.stringify(payload),
                           });
                           showNotice(`Updated promotion "${newPromoForm.name}"`);
                         } else {
                           await apiRequest('/marketing', {
                             method: 'POST',
-                            body: JSON.stringify({ kind: 'promotion', ...newPromoForm }),
+                            body: JSON.stringify({ kind: 'promotion', ...payload }),
                           });
                           showNotice(`Created promotion "${newPromoForm.name}"`);
                         }
@@ -5245,25 +5261,31 @@ export default function AdminDashboardPage() {
                           discount_value: 10,
                           min_purchase_zmw: 0,
                           eligible_category: 'All',
+                          eligible_product_ids: [],
+                          start_date: new Date().toISOString().slice(0, 10),
+                          end_date: '2027-03-31',
                           status: 'Active',
                         });
+                        setPromoProductSearch('');
                         loadAllAdminData();
                       } catch (err) {
                         showNotice(`Promotion Error: ${err.message}`);
                       }
                     }}
                   >
-                    <div className="col-md-3">
+                    <div className="col-md-4">
+                      <label className="small fw-bold d-block mb-1">Promotion Name *</label>
                       <input
                         type="text"
                         required
                         className="gwe-flat-input w-100"
-                        placeholder="Promotion Name *"
+                        placeholder="e.g. Weighbridge Q4 Promo"
                         value={newPromoForm.name}
                         onChange={(e) => setNewPromoForm({ ...newPromoForm, name: e.target.value })}
                       />
                     </div>
                     <div className="col-md-2">
+                      <label className="small fw-bold d-block mb-1">Discount Type</label>
                       <select
                         className="gwe-flat-select w-100"
                         value={newPromoForm.promo_type}
@@ -5274,9 +5296,12 @@ export default function AdminDashboardPage() {
                       </select>
                     </div>
                     <div className="col-md-2">
+                      <label className="small fw-bold d-block mb-1">Value</label>
                       <input
                         type="number"
                         required
+                        min="0.01"
+                        step="0.01"
                         className="gwe-flat-input w-100"
                         placeholder="Discount Value"
                         value={newPromoForm.discount_value}
@@ -5285,21 +5310,152 @@ export default function AdminDashboardPage() {
                         }
                       />
                     </div>
-                    <div className="col-md-3">
+                    <div className="col-md-2">
+                      <label className="small fw-bold d-block mb-1">Min Purchase (ZMW)</label>
                       <input
-                        type="text"
+                        type="number"
+                        min="0"
                         className="gwe-flat-input w-100"
-                        placeholder="Eligible Category (e.g. Weighbridges)"
+                        value={newPromoForm.min_purchase_zmw}
+                        onChange={(e) =>
+                          setNewPromoForm({ ...newPromoForm, min_purchase_zmw: Number(e.target.value) })
+                        }
+                      />
+                    </div>
+                    <div className="col-md-2">
+                      <label className="small fw-bold d-block mb-1">Status</label>
+                      <select
+                        className="gwe-flat-select w-100"
+                        value={newPromoForm.status}
+                        onChange={(e) => setNewPromoForm({ ...newPromoForm, status: e.target.value })}
+                      >
+                        <option value="Active">Active</option>
+                        <option value="Paused">Paused</option>
+                      </select>
+                    </div>
+
+                    <div className="col-md-4">
+                      <label className="small fw-bold d-block mb-1">Category Fallback (if no products picked)</label>
+                      <select
+                        className="gwe-flat-select w-100"
                         value={newPromoForm.eligible_category}
                         onChange={(e) =>
                           setNewPromoForm({ ...newPromoForm, eligible_category: e.target.value })
                         }
+                      >
+                        <option value="All">All Categories</option>
+                        {(categories || []).map((cat) => (
+                          <option key={cat.id} value={cat.name}>
+                            {cat.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="col-md-2">
+                      <label className="small fw-bold d-block mb-1">Start Date</label>
+                      <input
+                        type="date"
+                        className="gwe-flat-input w-100"
+                        value={newPromoForm.start_date || ''}
+                        onChange={(e) => setNewPromoForm({ ...newPromoForm, start_date: e.target.value })}
                       />
                     </div>
-                    <div className="col-md-2 d-flex gap-1">
-                      <button type="submit" className="gwe-solid-btn is-primary flex-grow-1">
-                        {newPromoForm.id ? 'Save' : '+ Add Promo'}
-                      </button>
+                    <div className="col-md-2">
+                      <label className="small fw-bold d-block mb-1">End Date</label>
+                      <input
+                        type="date"
+                        className="gwe-flat-input w-100"
+                        value={newPromoForm.end_date || ''}
+                        onChange={(e) => setNewPromoForm({ ...newPromoForm, end_date: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-md-4">
+                      <label className="small fw-bold d-block mb-1">Description</label>
+                      <input
+                        type="text"
+                        className="gwe-flat-input w-100"
+                        placeholder="Optional internal / promo note"
+                        value={newPromoForm.description}
+                        onChange={(e) => setNewPromoForm({ ...newPromoForm, description: e.target.value })}
+                      />
+                    </div>
+
+                    {/* Product Picker */}
+                    <div className="col-12 mt-2">
+                      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                        <label className="small fw-bold mb-0">
+                          Select Products to Promote ({(newPromoForm.eligible_product_ids || []).length} selected)
+                        </label>
+                        <div className="d-flex align-items-center gap-2">
+                          <input
+                            type="text"
+                            className="gwe-flat-input"
+                            style={{ width: '210px', padding: '4px 8px', fontSize: '12px' }}
+                            placeholder="Search products by name/SKU..."
+                            value={promoProductSearch}
+                            onChange={(e) => setPromoProductSearch(e.target.value)}
+                          />
+                          {(newPromoForm.eligible_product_ids || []).length > 0 && (
+                            <button
+                              type="button"
+                              className="gwe-solid-btn"
+                              style={{ padding: '4px 10px', fontSize: '12px' }}
+                              onClick={() => setNewPromoForm({ ...newPromoForm, eligible_product_ids: [] })}
+                            >
+                              Clear Selection
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div
+                        className="p-2 border rounded"
+                        style={{ maxHeight: '170px', overflowY: 'auto', background: 'rgba(15,23,42,0.35)' }}
+                      >
+                        <div className="row g-1">
+                          {(products || [])
+                            .filter((prod) => {
+                              const q = promoProductSearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                (prod.name || '').toLowerCase().includes(q) ||
+                                (prod.sku || '').toLowerCase().includes(q)
+                              );
+                            })
+                            .map((prod) => {
+                              const checked = (newPromoForm.eligible_product_ids || []).includes(prod.id);
+                              return (
+                                <div key={prod.id} className="col-md-4 col-sm-6">
+                                  <label
+                                    className="d-flex align-items-center gap-2 p-1 rounded small"
+                                    style={{
+                                      cursor: 'pointer',
+                                      background: checked ? 'rgba(220,38,38,0.18)' : 'transparent',
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        const curr = newPromoForm.eligible_product_ids || [];
+                                        const next = e.target.checked
+                                          ? [...curr, prod.id]
+                                          : curr.filter((id) => id !== prod.id);
+                                        setNewPromoForm({ ...newPromoForm, eligible_product_ids: next });
+                                      }}
+                                    />
+                                    <span className="text-truncate" title={`${prod.name} (${formatZMW(prod.sale_price || prod.regular_price || prod.price || 0)})`}>
+                                      <strong>{prod.name}</strong>{' '}
+                                      <span className="text-muted">({formatZMW(prod.sale_price || prod.regular_price || prod.price || 0)})</span>
+                                    </span>
+                                  </label>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="col-12 d-flex justify-content-end gap-2 mt-2">
                       {newPromoForm.id && (
                         <button
                           type="button"
@@ -5313,6 +5469,9 @@ export default function AdminDashboardPage() {
                               discount_value: 10,
                               min_purchase_zmw: 0,
                               eligible_category: 'All',
+                              eligible_product_ids: [],
+                              start_date: new Date().toISOString().slice(0, 10),
+                              end_date: '2027-03-31',
                               status: 'Active',
                             })
                           }
@@ -5320,6 +5479,9 @@ export default function AdminDashboardPage() {
                           Cancel
                         </button>
                       )}
+                      <button type="submit" className="gwe-solid-btn is-primary">
+                        {newPromoForm.id ? 'Save Promotion Changes' : '+ Add Product Promotion'}
+                      </button>
                     </div>
                   </form>
                   <div className="table-responsive">
@@ -5328,8 +5490,8 @@ export default function AdminDashboardPage() {
                         <tr>
                           <th>Promotion Name</th>
                           <th>Discount</th>
-                          <th>Eligible Category</th>
-                          <th>Min Purchase</th>
+                          <th>Promoted Products / Category</th>
+                          <th>Period</th>
                           <th>Status</th>
                           <th className="text-end">Actions</th>
                         </tr>
@@ -5345,9 +5507,31 @@ export default function AdminDashboardPage() {
                               <strong>
                                 {p.promo_type === 'percentage' ? `${p.discount_value}%` : formatZMW(p.discount_value)}
                               </strong>
+                              {p.min_purchase_zmw > 0 && (
+                                <small className="d-block text-muted">Min {formatZMW(p.min_purchase_zmw)}</small>
+                              )}
                             </td>
-                            <td>{p.eligible_category}</td>
-                            <td>{formatZMW(p.min_purchase_zmw)}</td>
+                            <td>
+                              {(p.eligible_product_names || []).length > 0 ? (
+                                <div className="d-flex flex-wrap gap-1">
+                                  {p.eligible_product_names.slice(0, 3).map((pn, idx) => (
+                                    <span key={idx} className="badge bg-dark border border-secondary">
+                                      {pn}
+                                    </span>
+                                  ))}
+                                  {p.eligible_product_names.length > 3 && (
+                                    <span className="badge bg-danger">
+                                      +{p.eligible_product_names.length - 3} more
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span>{p.eligible_category || 'All'}</span>
+                              )}
+                            </td>
+                            <td className="small">
+                              {p.start_date || '—'} → {p.end_date || '—'}
+                            </td>
                             <td>
                               <span className={`gwe-status-tag ${p.status === 'Active' ? 'is-paid' : 'is-pending'}`}>
                                 {p.status}
@@ -5367,6 +5551,9 @@ export default function AdminDashboardPage() {
                                       discount_value: p.discount_value || 10,
                                       min_purchase_zmw: p.min_purchase_zmw || 0,
                                       eligible_category: p.eligible_category || 'All',
+                                      eligible_product_ids: p.eligible_product_ids || [],
+                                      start_date: p.start_date || '',
+                                      end_date: p.end_date || '',
                                       status: p.status || 'Active',
                                     })
                                   }
@@ -5446,6 +5633,25 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       className="gwe-btn-edit-pill"
+                                      title="Copy code for social media or posters"
+                                      onClick={() => {
+                                        const discountLabel =
+                                          cp.discount_type === 'percentage'
+                                            ? `${cp.discount_value}% OFF`
+                                            : cp.discount_type === 'free_shipping'
+                                              ? 'FREE SHIPPING'
+                                              : `${formatZMW(cp.discount_value)} OFF`;
+                                        navigator.clipboard?.writeText(
+                                          `Use code ${cp.code} for ${discountLabel} at https://globalweighingzm.com/shop`
+                                        );
+                                        showNotice(`Copied social/poster promo snippet for ${cp.code}`);
+                                      }}
+                                    >
+                                      <i className="fas fa-copy"></i> Share
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="gwe-btn-edit-pill"
                                       onClick={() =>
                                         setNewCouponForm({
                                           id: cp.id,
@@ -5454,6 +5660,9 @@ export default function AdminDashboardPage() {
                                           discount_type: cp.discount_type || 'percentage',
                                           discount_value: cp.discount_value || 10,
                                           min_order_zmw: cp.min_order_zmw || 0,
+                                          usage_limit: cp.usage_limit || 100,
+                                          start_date: cp.start_date || '',
+                                          expiry_date: cp.expiry_date || '',
                                           is_active: cp.is_active !== false,
                                         })
                                       }
@@ -5511,6 +5720,9 @@ export default function AdminDashboardPage() {
                               discount_type: 'percentage',
                               discount_value: 10,
                               min_order_zmw: 5000,
+                              usage_limit: 100,
+                              start_date: new Date().toISOString().slice(0, 10),
+                              expiry_date: '2027-06-30',
                               is_active: true,
                             });
                             loadAllAdminData();
@@ -5550,7 +5762,7 @@ export default function AdminDashboardPage() {
                             }
                           />
                         </div>
-                        <div className="row g-2 mb-3">
+                        <div className="row g-2 mb-2">
                           <div className="col-6">
                             <label className="small fw-bold d-block mb-1">Type</label>
                             <select
@@ -5583,6 +5795,62 @@ export default function AdminDashboardPage() {
                             />
                           </div>
                         </div>
+                        <div className="row g-2 mb-2">
+                          <div className="col-6">
+                            <label className="small fw-bold d-block mb-1">Min Order (ZMW)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              className="gwe-flat-input w-100"
+                              value={newCouponForm.min_order_zmw}
+                              onChange={(e) =>
+                                setNewCouponForm({
+                                  ...newCouponForm,
+                                  min_order_zmw: Number(e.target.value),
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="col-6">
+                            <label className="small fw-bold d-block mb-1">Usage Limit</label>
+                            <input
+                              type="number"
+                              min="1"
+                              className="gwe-flat-input w-100"
+                              value={newCouponForm.usage_limit ?? 100}
+                              onChange={(e) =>
+                                setNewCouponForm({
+                                  ...newCouponForm,
+                                  usage_limit: Number(e.target.value),
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+                        <div className="row g-2 mb-3">
+                          <div className="col-6">
+                            <label className="small fw-bold d-block mb-1">Start Date</label>
+                            <input
+                              type="date"
+                              className="gwe-flat-input w-100"
+                              value={newCouponForm.start_date || ''}
+                              onChange={(e) =>
+                                setNewCouponForm({ ...newCouponForm, start_date: e.target.value })
+                              }
+                            />
+                          </div>
+                          <div className="col-6">
+                            <label className="small fw-bold d-block mb-1">Expiry Date</label>
+                            <input
+                              type="date"
+                              className="gwe-flat-input w-100"
+                              value={newCouponForm.expiry_date || ''}
+                              onChange={(e) =>
+                                setNewCouponForm({ ...newCouponForm, expiry_date: e.target.value })
+                              }
+                            />
+                          </div>
+                        </div>
                         <div className="d-flex gap-2">
                           <button type="submit" className="gwe-solid-btn is-primary flex-grow-1">
                             {newCouponForm.id ? 'Save Coupon Changes' : 'Save & Activate Coupon'}
@@ -5599,6 +5867,9 @@ export default function AdminDashboardPage() {
                                   discount_type: 'percentage',
                                   discount_value: 10,
                                   min_order_zmw: 5000,
+                                  usage_limit: 100,
+                                  start_date: new Date().toISOString().slice(0, 10),
+                                  expiry_date: '2027-06-30',
                                   is_active: true,
                                 })
                               }
@@ -5622,7 +5893,7 @@ export default function AdminDashboardPage() {
                     <h5>Marketing Campaigns &amp; Attribution ({(marketingData?.campaigns || []).length})</h5>
                   </div>
                   <form
-                    className="row g-2 mb-3 p-2 gwe-flat-box"
+                    className="row g-2 mb-3 p-3 gwe-flat-box"
                     onSubmit={async (e) => {
                       e.preventDefault();
                       try {
@@ -5642,9 +5913,11 @@ export default function AdminDashboardPage() {
                         setNewCampaignForm({
                           id: null,
                           name: '',
-                          target_categories: 'Weighbridges & Industrial',
-                          discount_summary: '10% Corporate Fleet Discount',
+                          target_categories: '',
+                          discount_summary: '',
                           budget_zmw: 25000,
+                          start_date: new Date().toISOString().slice(0, 10),
+                          end_date: '2027-03-31',
                           status: 'Active',
                         });
                         loadAllAdminData();
@@ -5654,11 +5927,12 @@ export default function AdminDashboardPage() {
                     }}
                   >
                     <div className="col-md-3">
+                      <label className="small fw-bold d-block mb-1">Campaign Name *</label>
                       <input
                         type="text"
                         required
                         className="gwe-flat-input w-100"
-                        placeholder="Campaign Name *"
+                        placeholder="e.g. Mining Scale Q4 Drive"
                         value={newCampaignForm.name}
                         onChange={(e) =>
                           setNewCampaignForm({ ...newCampaignForm, name: e.target.value })
@@ -5666,10 +5940,9 @@ export default function AdminDashboardPage() {
                       />
                     </div>
                     <div className="col-md-3">
-                      <input
-                        type="text"
-                        className="gwe-flat-input w-100"
-                        placeholder="Target Categories"
+                      <label className="small fw-bold d-block mb-1">Target Categories</label>
+                      <select
+                        className="gwe-flat-select w-100"
                         value={newCampaignForm.target_categories}
                         onChange={(e) =>
                           setNewCampaignForm({
@@ -5677,13 +5950,22 @@ export default function AdminDashboardPage() {
                             target_categories: e.target.value,
                           })
                         }
-                      />
+                      >
+                        <option value="">All Categories</option>
+                        {(categories || []).map((cat) => (
+                          <option key={cat.id} value={cat.name}>
+                            {cat.name}
+                          </option>
+                        ))}
+                        <option value="Weighbridges & Industrial">Weighbridges &amp; Industrial</option>
+                      </select>
                     </div>
                     <div className="col-md-3">
+                      <label className="small fw-bold d-block mb-1">Offer Summary</label>
                       <input
                         type="text"
                         className="gwe-flat-input w-100"
-                        placeholder="Offer Summary"
+                        placeholder="e.g. 10% Corporate Fleet Discount"
                         value={newCampaignForm.discount_summary}
                         onChange={(e) =>
                           setNewCampaignForm({
@@ -5693,7 +5975,59 @@ export default function AdminDashboardPage() {
                         }
                       />
                     </div>
-                    <div className="col-md-3 d-flex gap-1">
+                    <div className="col-md-3">
+                      <label className="small fw-bold d-block mb-1">Budget (ZMW)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        className="gwe-flat-input w-100"
+                        value={newCampaignForm.budget_zmw}
+                        onChange={(e) =>
+                          setNewCampaignForm({
+                            ...newCampaignForm,
+                            budget_zmw: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="small fw-bold d-block mb-1">Offer Start Date</label>
+                      <input
+                        type="date"
+                        className="gwe-flat-input w-100"
+                        value={newCampaignForm.start_date || ''}
+                        onChange={(e) =>
+                          setNewCampaignForm({ ...newCampaignForm, start_date: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="small fw-bold d-block mb-1">Offer End Date</label>
+                      <input
+                        type="date"
+                        className="gwe-flat-input w-100"
+                        value={newCampaignForm.end_date || ''}
+                        onChange={(e) =>
+                          setNewCampaignForm({ ...newCampaignForm, end_date: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="small fw-bold d-block mb-1">Status</label>
+                      <select
+                        className="gwe-flat-select w-100"
+                        value={newCampaignForm.status}
+                        onChange={(e) =>
+                          setNewCampaignForm({ ...newCampaignForm, status: e.target.value })
+                        }
+                      >
+                        <option value="Active">Active</option>
+                        <option value="Scheduled">Scheduled</option>
+                        <option value="Paused">Paused</option>
+                        <option value="Ended">Ended</option>
+                      </select>
+                    </div>
+                    <div className="col-md-3 d-flex align-items-end gap-1">
                       <button type="submit" className="gwe-solid-btn is-primary flex-grow-1">
                         {newCampaignForm.id ? 'Save Campaign' : '+ Launch Campaign'}
                       </button>
@@ -5705,9 +6039,11 @@ export default function AdminDashboardPage() {
                             setNewCampaignForm({
                               id: null,
                               name: '',
-                              target_categories: 'Weighbridges & Industrial',
-                              discount_summary: '10% Corporate Fleet Discount',
+                              target_categories: '',
+                              discount_summary: '',
                               budget_zmw: 25000,
+                              start_date: new Date().toISOString().slice(0, 10),
+                              end_date: '2027-03-31',
                               status: 'Active',
                             })
                           }
@@ -5754,6 +6090,18 @@ export default function AdminDashboardPage() {
                                 <button
                                   type="button"
                                   className="gwe-btn-edit-pill"
+                                  title="Copy campaign tracking link for social posts & ads"
+                                  onClick={() => {
+                                    const link = `https://globalweighingzm.com/shop?campaign=${c.id}`;
+                                    navigator.clipboard?.writeText(link);
+                                    showNotice(`Copied tracking link: ${link}`);
+                                  }}
+                                >
+                                  <i className="fas fa-link"></i> Track Link
+                                </button>
+                                <button
+                                  type="button"
+                                  className="gwe-btn-edit-pill"
                                   onClick={() =>
                                     setNewCampaignForm({
                                       id: c.id,
@@ -5761,6 +6109,8 @@ export default function AdminDashboardPage() {
                                       target_categories: c.target_categories || '',
                                       discount_summary: c.discount_summary || '',
                                       budget_zmw: c.budget_zmw || 25000,
+                                      start_date: c.start_date || '',
+                                      end_date: c.end_date || '',
                                       status: c.status || 'Active',
                                     })
                                   }
@@ -6678,6 +7028,42 @@ export default function AdminDashboardPage() {
                       Export Marketing ROI CSV
                     </button>
                   </div>
+                  <div className="row g-2 mb-3">
+                    <div className="col-md-3">
+                      <div className="gwe-flat-box p-2">
+                        <small className="text-muted d-block">Total Impressions</small>
+                        <strong className="fs-5">
+                          {(marketingData?.campaigns || []).reduce((acc, c) => acc + (c.impressions || 0), 0).toLocaleString()}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="col-md-3">
+                      <div className="gwe-flat-box p-2">
+                        <small className="text-muted d-block">Total Clicks</small>
+                        <strong className="fs-5">
+                          {(marketingData?.campaigns || []).reduce((acc, c) => acc + (c.clicks || 0), 0).toLocaleString()}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="col-md-3">
+                      <div className="gwe-flat-box p-2">
+                        <small className="text-muted d-block">Paid Conversions</small>
+                        <strong className="fs-5">
+                          {(marketingData?.campaigns || []).reduce((acc, c) => acc + (c.conversions || 0), 0).toLocaleString()}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="col-md-3">
+                      <div className="gwe-flat-box p-2">
+                        <small className="text-muted d-block">Attributed Revenue</small>
+                        <strong className="fs-5 text-success">
+                          {formatZMW(
+                            (marketingData?.campaigns || []).reduce((acc, c) => acc + Number(c.revenue_zmw || 0), 0)
+                          )}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
                   <div className="table-responsive">
                     <table className="gwe-table">
                       <thead>
@@ -6686,24 +7072,33 @@ export default function AdminDashboardPage() {
                           <th className="text-end">Budget (ZMW)</th>
                           <th className="text-end">Impressions</th>
                           <th className="text-end">Clicks</th>
+                          <th className="text-end">CTR</th>
                           <th className="text-end">Conversions</th>
                           <th className="text-end">Attributed Revenue</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {(marketingData?.campaigns || []).map((c) => (
-                          <tr key={c.id}>
-                            <td>
-                              <strong>{c.name}</strong>
-                              <small className="d-block text-muted">{c.target_categories}</small>
-                            </td>
-                            <td className="text-end">{formatZMW(c.budget_zmw)}</td>
-                            <td className="text-end">{(c.impressions || 0).toLocaleString()}</td>
-                            <td className="text-end">{(c.clicks || 0).toLocaleString()}</td>
-                            <td className="text-end">{c.conversions || 0}</td>
-                            <td className="text-end"><strong>{formatZMW(c.revenue_zmw)}</strong></td>
-                          </tr>
-                        ))}
+                        {(marketingData?.campaigns || []).map((c) => {
+                          const impr = c.impressions || 0;
+                          const clicks = c.clicks || 0;
+                          const ctr = impr > 0 ? ((clicks / impr) * 100).toFixed(1) : '0.0';
+                          return (
+                            <tr key={c.id}>
+                              <td>
+                                <strong>{c.name}</strong>
+                                <small className="d-block text-muted">
+                                  {c.target_categories || 'All Categories'} • {c.start_date || '—'} → {c.end_date || '—'}
+                                </small>
+                              </td>
+                              <td className="text-end">{formatZMW(c.budget_zmw)}</td>
+                              <td className="text-end">{impr.toLocaleString()}</td>
+                              <td className="text-end">{clicks.toLocaleString()}</td>
+                              <td className="text-end">{ctr}%</td>
+                              <td className="text-end">{c.conversions || 0}</td>
+                              <td className="text-end"><strong>{formatZMW(c.revenue_zmw)}</strong></td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

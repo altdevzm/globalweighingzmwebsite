@@ -2246,6 +2246,26 @@ async def api_banner_track_event(request: Request):
         db.close()
 
 
+async def api_public_campaign_track(request: Request):
+    """Tracks campaign impressions & clicks from ?campaign=ID or campaign links."""
+    cid = int(request.path_params["id"])
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    event_type = (body.get("event_type") or "click").lower()
+    db = SessionLocal()
+    try:
+        mc = db.query(MarketingCampaign).filter(MarketingCampaign.id == cid).first()
+        if not mc:
+            return JSONResponse({"error": "Campaign not found"}, status_code=404)
+        if event_type == "impression":
+            mc.impressions = (mc.impressions or 0) + 1
+        elif event_type == "click":
+            mc.clicks = (mc.clicks or 0) + 1
+        db.commit()
+        return JSONResponse({"id": mc.id, "impressions": mc.impressions, "clicks": mc.clicks})
+    finally:
+        db.close()
+
+
 # ==========================================================================
 # 6. ORDERS, CHECKOUT, COUPON VALIDATION, PAYMENTS & REFUNDS (Section 8, 12, 14)
 # ==========================================================================
@@ -2403,13 +2423,30 @@ async def api_orders_list_or_create(request: Request):
                     continue
                 if subtotal < float(pr.min_purchase_zmw or 0.0):
                     continue
-                elig = (pr.eligible_category or "All").strip().lower()
-                if elig not in ("all", "all categories", "") and elig not in cart_cat_names:
-                    continue
+                elig_pids = []
+                try:
+                    raw_pids = json.loads(getattr(pr, "eligible_product_ids", "[]") or "[]")
+                    if isinstance(raw_pids, list):
+                        elig_pids = [int(x) for x in raw_pids if str(x).isdigit()]
+                except Exception:
+                    elig_pids = []
+                if elig_pids:
+                    matching_subtotal = round(
+                        sum(float(lt) for prod_obj, _qty, _up, lt, _vn in verified_items if prod_obj and prod_obj.id in elig_pids),
+                        2,
+                    )
+                    if matching_subtotal <= 0:
+                        continue
+                    promo_base = matching_subtotal
+                else:
+                    elig = (pr.eligible_category or "All").strip().lower()
+                    if elig not in ("all", "all categories", "") and elig not in cart_cat_names:
+                        continue
+                    promo_base = subtotal
                 disc = (
-                    round(subtotal * (float(pr.discount_value or 0.0) / 100.0), 2)
+                    round(promo_base * (float(pr.discount_value or 0.0) / 100.0), 2)
                     if pr.promo_type == "percentage"
-                    else min(subtotal, float(pr.discount_value or 0.0))
+                    else min(promo_base, float(pr.discount_value or 0.0))
                 )
                 if pr.max_discount_zmw:
                     disc = min(disc, float(pr.max_discount_zmw))
@@ -2541,6 +2578,13 @@ async def api_orders_list_or_create(request: Request):
             },
         ]
 
+        raw_cid = body.get("campaign_id")
+        attributed_campaign_id = None
+        if raw_cid is not None and str(raw_cid).isdigit():
+            mc_check = db.query(MarketingCampaign).filter(MarketingCampaign.id == int(raw_cid)).first()
+            if mc_check:
+                attributed_campaign_id = mc_check.id
+
         order_obj = Order(
             order_number=order_num,
             customer_id=cust.id,
@@ -2567,6 +2611,7 @@ async def api_orders_list_or_create(request: Request):
             payment_reference=pay_ref,
             order_status="Confirmed" if payment_status == "Paid" else "Pending Payment",
             notes=body.get("notes") or "",
+            campaign_id=attributed_campaign_id,
             timeline_json=json.dumps(timeline),
             created_at=now_iso,
             updated_at=now_iso,
@@ -2635,6 +2680,12 @@ async def api_orders_list_or_create(request: Request):
         )
 
         db.commit()
+        if order_obj.payment_status == "Paid" and attributed_campaign_id:
+            mc_hit = db.query(MarketingCampaign).filter(MarketingCampaign.id == attributed_campaign_id).first()
+            if mc_hit:
+                mc_hit.conversions = (mc_hit.conversions or 0) + 1
+                mc_hit.revenue_zmw = round(float(mc_hit.revenue_zmw or 0.0) + float(order_obj.total_amount or 0.0), 2)
+                db.commit()
         db.refresh(order_obj)
         try:
             send_order_confirmation_email(db, order_obj)
@@ -3031,6 +3082,7 @@ async def api_marketing_hub(request: Request):
         if request.method == "GET":
             campaigns = db.query(MarketingCampaign).order_by(desc(MarketingCampaign.id)).all()
             promotions = db.query(PromotionRule).order_by(desc(PromotionRule.id)).all()
+            all_prod_names = {p.id: p.name for p in db.query(Product.id, Product.name).all()}
             coupons = db.query(Coupon).order_by(desc(Coupon.id)).all()
             subscribers = db.query(NewsletterSubscriber).order_by(desc(NewsletterSubscriber.id)).all()
             abandoned = db.query(AbandonedCart).order_by(desc(AbandonedCart.id)).all()
@@ -3064,6 +3116,20 @@ async def api_marketing_hub(request: Request):
                         "min_purchase_zmw": p.min_purchase_zmw,
                         "max_discount_zmw": p.max_discount_zmw,
                         "eligible_category": p.eligible_category,
+                        "eligible_product_ids": (
+                            json.loads(getattr(p, "eligible_product_ids", "[]") or "[]")
+                            if (getattr(p, "eligible_product_ids", "") or "").startswith("[")
+                            else []
+                        ),
+                        "eligible_product_names": [
+                            all_prod_names[int(pid)]
+                            for pid in (
+                                json.loads(getattr(p, "eligible_product_ids", "[]") or "[]")
+                                if (getattr(p, "eligible_product_ids", "") or "").startswith("[")
+                                else []
+                            )
+                            if str(pid).isdigit() and int(pid) in all_prod_names
+                        ],
                         "stackable": p.stackable,
                         "usage_limit": p.usage_limit,
                         "used_count": p.used_count,
@@ -3159,14 +3225,17 @@ async def api_marketing_hub(request: Request):
             min_p = float(body.get("min_purchase_zmw") or 0.0)
             if min_p < 0:
                 return JSONResponse({"error": "Minimum purchase cannot be negative"}, status_code=400)
+            raw_pids = body.get("eligible_product_ids") or []
+            clean_pids = [int(x) for x in raw_pids if str(x).isdigit()] if isinstance(raw_pids, list) else []
             pr = PromotionRule(
                 name=name,
                 description=body.get("description") or "",
                 promo_type=ptype,
                 discount_value=dval,
                 min_purchase_zmw=min_p,
-                eligible_category=body.get("eligible_category") or "All",
-                start_date=body.get("start_date") or "2026-11-26",
+                eligible_category=body.get("eligible_category") or ("Selected Products" if clean_pids else "All"),
+                eligible_product_ids=json.dumps(clean_pids),
+                start_date=body.get("start_date") or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
                 end_date=body.get("end_date") or "2027-03-31",
                 status=body.get("status") or "Active",
             )
@@ -3265,6 +3334,15 @@ async def api_marketing_mutate(request: Request):
                 obj.min_purchase_zmw = float(body["min_purchase_zmw"])
             if "eligible_category" in body:
                 obj.eligible_category = body["eligible_category"]
+            if "eligible_product_ids" in body and isinstance(body["eligible_product_ids"], list):
+                clean_pids = [int(x) for x in body["eligible_product_ids"] if str(x).isdigit()]
+                obj.eligible_product_ids = json.dumps(clean_pids)
+                if clean_pids and (not obj.eligible_category or obj.eligible_category == "All"):
+                    obj.eligible_category = "Selected Products"
+            if "start_date" in body:
+                obj.start_date = body["start_date"] or ""
+            if "end_date" in body:
+                obj.end_date = body["end_date"] or ""
             if "status" in body:
                 obj.status = body["status"]
         elif kind == "coupon":
@@ -3278,6 +3356,12 @@ async def api_marketing_mutate(request: Request):
                 obj.discount_value = float(body["discount_value"])
             if body.get("min_order_zmw") is not None:
                 obj.min_order_zmw = float(body["min_order_zmw"])
+            if body.get("usage_limit") is not None:
+                obj.usage_limit = max(1, int(body["usage_limit"]))
+            if "start_date" in body:
+                obj.start_date = body["start_date"] or ""
+            if "expiry_date" in body:
+                obj.expiry_date = body["expiry_date"] or ""
             if "is_active" in body:
                 obj.is_active = bool(body["is_active"])
         elif kind == "campaign":
@@ -3291,6 +3375,10 @@ async def api_marketing_mutate(request: Request):
                 obj.discount_summary = body["discount_summary"]
             if body.get("budget_zmw") is not None:
                 obj.budget_zmw = float(body["budget_zmw"])
+            if "start_date" in body:
+                obj.start_date = body["start_date"] or ""
+            if "end_date" in body:
+                obj.end_date = body["end_date"] or ""
             if "status" in body:
                 obj.status = body["status"]
         elif kind == "subscriber":
@@ -3744,29 +3832,36 @@ async def api_marketing_broadcast(request: Request):
         subs = db.query(NewsletterSubscriber).filter(NewsletterSubscriber.status == "Subscribed").all()
         emails = [s.email for s in subs if s.email]
 
-        smtp_host = (os.getenv("SMTP_HOST") or "").strip()
-        smtp_user = (os.getenv("SMTP_USER") or "").strip()
-        smtp_pass = (os.getenv("SMTP_PASSWORD") or "").strip()
-        smtp_port = int(os.getenv("SMTP_PORT") or "587")
-        smtp_from = (os.getenv("SMTP_FROM_EMAIL") or smtp_user or "sales@globalweighing.co.zm").strip()
+        from html import escape as _html_escape
+        from services.email_service import _wrap_branded_email
+        body_html = f"""
+        <h2 style="margin:0 0 10px;font-size:18px;">{_html_escape(subject)}</h2>
+        <div style="font-size:14px;line-height:1.65;color:#334155;white-space:pre-line;">{_html_escape(message)}</div>
+        <div style="margin-top:20px;">
+          <a href="https://globalweighingzm.com/shop" style="display:inline-block;background:#dc2626;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:700;font-size:13px;">Browse Online Store</a>
+        </div>
+        """
+        wrapped_html = _wrap_branded_email(subject, "Corporate Newsletter & Offer Update", body_html)
 
-        mode = "queued_local"
-        sent_count = len(emails)
-        if smtp_host and smtp_user and smtp_pass and emails:
-            import smtplib
-            from email.message import EmailMessage
-
-            with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-                server.starttls()
-                server.login(smtp_user, smtp_pass)
-                for addr in emails:
-                    msg = EmailMessage()
-                    msg["Subject"] = subject
-                    msg["From"] = smtp_from
-                    msg["To"] = addr
-                    msg.set_content(message)
-                    server.send_message(msg)
-            mode = "smtp_live"
+        smtp_cfg = get_smtp_config(db)
+        mode = "smtp_live" if smtp_cfg["configured"] else "queued_no_smtp"
+        sent_count = 0
+        for addr in emails:
+            res = send_email(
+                db,
+                to_email=addr,
+                subject=subject,
+                html_body=wrapped_html,
+                text_body=message,
+                category="newsletter_broadcast",
+                reference=subject[:80],
+            )
+            if res.get("sent"):
+                sent_count += 1
+        if not emails:
+            sent_count = 0
+        elif not smtp_cfg["configured"]:
+            sent_count = len(emails)
 
         db.add(
             Notification(
@@ -5566,6 +5661,11 @@ def _apply_lipila_settlement_to_order(db, reference_id: str, status_str: str, pa
             })
             order.timeline_json = json.dumps(tl)
             order.updated_at = now_iso
+            if getattr(order, "campaign_id", None):
+                mc_hit = db.query(MarketingCampaign).filter(MarketingCampaign.id == order.campaign_id).first()
+                if mc_hit:
+                    mc_hit.conversions = (mc_hit.conversions or 0) + 1
+                    mc_hit.revenue_zmw = round(float(mc_hit.revenue_zmw or 0.0) + float(order.total_amount or 0.0), 2)
             db.add(
                 Notification(
                     category="payment",
@@ -6711,6 +6811,7 @@ routes = [
     Route("/api/v1/public/abandoned-carts", api_public_abandoned_carts, methods=["POST"]),
     Route("/api/v1/public/banners", api_public_banners, methods=["GET"]),
     Route("/api/v1/public/banners/{id}/event", api_banner_track_event, methods=["POST"]),
+    Route("/api/v1/public/campaigns/{id}/track", api_public_campaign_track, methods=["POST"]),
     Route("/api/v1/public/products", api_public_products_list, methods=["GET"]),
     Route("/api/v1/public/categories", api_categories, methods=["GET"]),
     Route("/api/v1/public/shipping/zones", api_shipping_zones, methods=["GET"]),

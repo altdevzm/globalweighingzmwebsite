@@ -216,16 +216,21 @@ export default function ShopPage({ onOpenQuote }) {
     }
   };
 
-  // Auto-poll Lipila status every 4 seconds while payment is Pending
+  // Track ?campaign=ID attribution visits (impressions & clicks)
   useEffect(() => {
-    if (!checkoutOpen || !createdOrder?.lipila || createdOrder.payment_status !== 'Pending') {
-      return undefined;
+    const cid = searchParams.get('campaign');
+    if (cid && /^\d+$/.test(cid)) {
+      sessionStorage.setItem('gwe_active_campaign_id', cid);
+      apiRequest(`/public/campaigns/${cid}/track`, {
+        method: 'POST',
+        body: JSON.stringify({ event_type: 'click' }),
+      }).catch(() => {});
+      apiRequest(`/public/campaigns/${cid}/track`, {
+        method: 'POST',
+        body: JSON.stringify({ event_type: 'impression' }),
+      }).catch(() => {});
     }
-    const timer = setInterval(() => {
-      handleCheckLipilaStatus(createdOrder.payment_reference, true);
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [checkoutOpen, createdOrder?.payment_reference, createdOrder?.payment_status]);
+  }, [searchParams]);
 
   // Public Customer Account Self-Service Modal State
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -580,9 +585,11 @@ export default function ShopPage({ onOpenQuote }) {
     setSubmittingOrder(true);
     setOrderError('');
     try {
+      const activeCampaignId = sessionStorage.getItem('gwe_active_campaign_id');
       const payload = {
         ...checkoutForm,
         coupon_code: appliedCoupon ? appliedCoupon.code : '',
+        campaign_id: activeCampaignId && /^\d+$/.test(activeCampaignId) ? Number(activeCampaignId) : null,
         items: cartItems.map((i) => ({
           product_id: i.product_id,
           variant_id: i.variant_id,

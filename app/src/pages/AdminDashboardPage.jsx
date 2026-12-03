@@ -384,6 +384,8 @@ export default function AdminDashboardPage() {
     store_address: 'Plot 17, Chitemene Road Northmead, Lusaka',
     zra_tpin: '1002849512',
     vat_rate_percent: 16,
+    tax_regime: 'VAT',
+    tax_pricing_mode: 'exclusive',
   });
   const [customerSegmentFilter, setCustomerSegmentFilter] = useState('all');
   const [orderHubFilter, setOrderHubFilter] = useState('all');
@@ -525,12 +527,15 @@ export default function AdminDashboardPage() {
           hero_announcement: savedContent.hero_announcement || prev.hero_announcement,
           trust_bar_text: savedContent.trust_bar_text || prev.trust_bar_text,
         }));
+        const savedTaxCfg = setRes.settings?.tax_config || {};
         setSettingsForm((prev) => ({
           ...prev,
           store_name: savedGen.store_name || prev.store_name,
           store_address: savedGen.store_address || prev.store_address,
           zra_tpin: savedGen.zra_tpin || prev.zra_tpin,
           vat_rate_percent: defaultTax?.rate_percent ?? prev.vat_rate_percent,
+          tax_regime: savedTaxCfg.tax_regime || prev.tax_regime || 'VAT',
+          tax_pricing_mode: savedTaxCfg.tax_pricing_mode || (defaultTax?.tax_inclusive ? 'inclusive' : 'exclusive'),
         }));
       }
       if (lipCfgRes) {
@@ -7554,9 +7559,11 @@ export default function AdminDashboardPage() {
                         method: 'POST',
                         body: JSON.stringify({
                           tax_rate_percent: Number(settingsForm.vat_rate_percent),
+                          tax_regime: settingsForm.tax_regime || 'VAT',
+                          tax_pricing_mode: settingsForm.tax_pricing_mode || 'exclusive',
                         }),
                       });
-                      showNotice('Saved store settings and ZRA VAT rate to database');
+                      showNotice('Saved store settings and Zambian tax configuration');
                       loadAllAdminData();
                     }}
                   >
@@ -7613,9 +7620,37 @@ export default function AdminDashboardPage() {
                               />
                             </div>
                             <div className="col-6">
-                              <label className="small fw-bold d-block mb-1">Default ZRA VAT (%)</label>
+                              <label className="small fw-bold d-block mb-1">Zambian Tax Regime</label>
+                              <select
+                                className="gwe-flat-select w-100"
+                                value={settingsForm.tax_regime || 'VAT'}
+                                onChange={(e) => {
+                                  const nextRegime = e.target.value;
+                                  setSettingsForm({
+                                    ...settingsForm,
+                                    tax_regime: nextRegime,
+                                    vat_rate_percent:
+                                      nextRegime === 'TOT'
+                                        ? 5
+                                        : nextRegime === 'None'
+                                          ? 0
+                                          : settingsForm.vat_rate_percent || 16,
+                                  });
+                                }}
+                              >
+                                <option value="VAT">VAT (Value Added Tax)</option>
+                                <option value="TOT">TOT (Turnover Tax — 5% Monthly Gross)</option>
+                                <option value="None">None / Tax Exempt (0%)</option>
+                              </select>
+                            </div>
+                            <div className="col-6">
+                              <label className="small fw-bold d-block mb-1">
+                                {settingsForm.tax_regime === 'TOT' ? 'TOT Rate (%)' : 'Default Tax / VAT (%)'}
+                              </label>
                               <input
                                 type="number"
+                                min="0"
+                                max="100"
                                 step="0.5"
                                 className="gwe-flat-input w-100"
                                 value={settingsForm.vat_rate_percent}
@@ -7626,6 +7661,31 @@ export default function AdminDashboardPage() {
                                   })
                                 }
                               />
+                            </div>
+                            <div className="col-12 mt-2">
+                              <label className="small fw-bold d-block mb-1">Checkout Pricing Mode</label>
+                              <select
+                                className="gwe-flat-select w-100"
+                                value={settingsForm.tax_pricing_mode || 'exclusive'}
+                                onChange={(e) =>
+                                  setSettingsForm({
+                                    ...settingsForm,
+                                    tax_pricing_mode: e.target.value,
+                                  })
+                                }
+                              >
+                                <option value="exclusive">Tax Exclusive (Add VAT at checkout if rate &gt; 0%)</option>
+                                <option value="inclusive">Tax Inclusive (Product prices already include tax — do not add extra)</option>
+                              </select>
+                              <small className="text-muted d-block mt-1">
+                                {settingsForm.tax_regime === 'TOT'
+                                  ? 'Turnover Tax (TOT) is calculated internally on gross monthly sales and is NOT added to customer checkout.'
+                                  : Number(settingsForm.vat_rate_percent) === 0 || settingsForm.tax_regime === 'None'
+                                    ? 'Tax is 0% — customers will see ZMW 0.00 tax at checkout.'
+                                    : settingsForm.tax_pricing_mode === 'inclusive'
+                                      ? 'Tax Inclusive — no extra tax is added on top of product prices at checkout.'
+                                      : `VAT (${settingsForm.vat_rate_percent}%) will be added on top of taxable subtotal at checkout.`}
+                              </small>
                             </div>
                           </div>
                           <button type="submit" className="gwe-solid-btn is-primary mt-3">

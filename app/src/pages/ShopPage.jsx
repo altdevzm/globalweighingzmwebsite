@@ -24,6 +24,7 @@ export default function ShopPage({ onOpenQuote }) {
   } = useCart();
 
   const [products, setProducts] = useState([]);
+  const [taxConfig, setTaxConfig] = useState({ tax_regime: 'VAT', tax_rate: 16, tax_pricing_mode: 'exclusive' });
   const [categories, setCategories] = useState([]);
   const [banners, setBanners] = useState([]);
   const [shippingZones, setShippingZones] = useState([]);
@@ -337,12 +338,13 @@ export default function ShopPage({ onOpenQuote }) {
     async function loadStorefront() {
       setLoading(true);
       try {
-        const [prodRes, catRes, banRes, zoneRes, seoRes] = await Promise.all([
+        const [prodRes, catRes, banRes, zoneRes, seoRes, taxRes] = await Promise.all([
           apiRequest('/public/products?status=published'),
           apiRequest('/public/categories'),
           apiRequest('/public/banners'),
           apiRequest('/public/shipping/zones'),
           apiRequest('/public/seo').catch(() => null),
+          apiRequest('/public/tax-config').catch(() => null),
         ]);
         if (!mounted) return;
         setProducts(prodRes.items || []);
@@ -351,6 +353,25 @@ export default function ShopPage({ onOpenQuote }) {
         setBanners(activeBanners);
         setShippingZones(zoneRes || []);
         if (seoRes) setStorefrontSeo(seoRes);
+        if (taxRes) setTaxConfig(taxRes);
+
+        // Resume Card checkout status check if returning from Lipila 3DS redirect
+        try {
+          const pendingRaw = localStorage.getItem('gwe_pending_card_order');
+          if (pendingRaw) {
+            const pendingCard = JSON.parse(pendingRaw);
+            localStorage.removeItem('gwe_pending_card_order');
+            if (pendingCard?.payment_reference) {
+              setCreatedOrder({
+                ...pendingCard,
+                payment_status: 'Pending',
+                lipila: { mode: 'live_api', paymentType: 'Card' },
+              });
+              setCheckoutOpen(true);
+              handleCheckLipilaStatus(pendingCard.payment_reference);
+            }
+          }
+        } catch (_e) {}
 
         // Track impression once per session for published banners
         activeBanners.forEach((b) => {
@@ -549,7 +570,17 @@ export default function ShopPage({ onOpenQuote }) {
   }, [isFreeShipping, subtotal, selectedZone]);
 
   const taxableSubtotal = Math.max(0, subtotal - discountAmount);
-  const vatAmount = Math.round(taxableSubtotal * 0.16 * 100) / 100;
+  const vatRateNum = Number(taxConfig?.tax_rate ?? 16);
+  const vatApplies = taxConfig?.tax_regime === 'VAT' && taxConfig?.tax_pricing_mode === 'exclusive' && vatRateNum > 0;
+  const vatAmount = vatApplies ? Math.round(taxableSubtotal * (vatRateNum / 100) * 100) / 100 : 0;
+  const taxDisplayLabel =
+    taxConfig?.tax_regime === 'TOT'
+      ? `Turnover Tax (TOT ${vatRateNum}% — Not Added)`
+      : taxConfig?.tax_regime === 'None' || vatRateNum <= 0
+        ? 'Zambia Tax (0%)'
+        : taxConfig?.tax_pricing_mode === 'inclusive'
+          ? `Zambia VAT (${vatRateNum}% Inclusive)`
+          : `Zambia VAT (${vatRateNum}%)`;
   const grandTotal = Math.round((taxableSubtotal + vatAmount + shippingFee) * 100) / 100;
 
   const handleApplyCoupon = async (codeOverride) => {
@@ -607,6 +638,22 @@ export default function ShopPage({ onOpenQuote }) {
       setLipilaStatusMsg('');
       setHomeRedirectSeconds(null);
       setCreatedOrder(orderRes);
+      if (orderRes.lipila?.cardRedirectionUrl) {
+        try {
+          localStorage.setItem(
+            'gwe_pending_card_order',
+            JSON.stringify({
+              order_number: orderRes.order_number,
+              payment_reference: orderRes.payment_reference,
+              customer_name: orderRes.customer_name,
+              payment_method: orderRes.payment_method,
+              total_amount: orderRes.total_amount,
+            })
+          );
+        } catch (_e) {}
+        window.location.href = orderRes.lipila.cardRedirectionUrl;
+        return;
+      }
       if (orderRes.payment_status === 'Paid') {
         clearCart();
         setAppliedCoupon(null);
@@ -2075,7 +2122,7 @@ export default function ShopPage({ onOpenQuote }) {
                     </div>
                   )}
                   <div className="gwe-cart-summary-row">
-                    <span>ZRA VAT (16%)</span>
+                    <span>{taxDisplayLabel}</span>
                     <span>{formatZMW(vatAmount)}</span>
                   </div>
                   <div className="gwe-cart-summary-row">
@@ -2576,7 +2623,7 @@ export default function ShopPage({ onOpenQuote }) {
                           </div>
                         )}
                         <div className="d-flex justify-content-between small mb-1">
-                          <span>Zambia VAT (16%):</span>
+                          <span>{taxDisplayLabel}:</span>
                           <span>{formatZMW(vatAmount)}</span>
                         </div>
                         <div className="d-flex justify-content-between small mb-2">

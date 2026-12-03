@@ -313,6 +313,39 @@ def send_payment_receipt_email(
     )
 
 
+def send_payment_failed_email(
+    db: Session,
+    order,
+    reason: str = "",
+    force: bool = False,
+) -> dict:
+    cfg = get_smtp_config(db)
+    if not force and not cfg["auto_send_order_email"]:
+        return {"sent": False, "mode": "disabled"}
+    reason_display = reason or "Your payment could not be completed (insufficient funds, cancelled, or timed out)."
+    body_html = f"""
+    <h2 style="margin:0 0 8px;font-size:18px;color:#dc2626;">Payment Not Completed — {escape(order.order_number)}</h2>
+    <p style="margin:0 0 14px;color:#475569;">Dear <strong>{escape(order.customer_name or 'Valued Customer')}</strong>,</p>
+    <p style="margin:0 0 14px;color:#334155;">We could not complete your payment of <strong>ZMW {float(order.total_amount or 0):,.2f}</strong> via <strong>{escape(order.payment_method or 'Lipila')}</strong>.</p>
+    <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:14px;margin-bottom:16px;color:#991b1b;">
+      <strong>Reason:</strong> {escape(reason_display)}
+    </div>
+    <p style="margin:0 0 16px;font-size:13px;color:#475569;">No funds have been captured for this order and any reserved stock has been released. You may return to our online store anytime to retry your payment or select another payment method.</p>
+    <a href="https://globalweighingzm.com/shop" style="display:inline-block;background:#dc2626;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:700;font-size:13px;">Return to Store &amp; Retry Payment</a>
+    """
+    html = _wrap_branded_email(f"Payment Declined — {order.order_number}", "Payment Status Notification", body_html)
+    text = f"Payment for Order {order.order_number} (ZMW {float(order.total_amount or 0):,.2f}) was not completed. Reason: {reason_display}"
+    return send_email(
+        db,
+        to_email=order.customer_email,
+        subject=f"Payment Not Completed for {order.order_number} — Global Weighing Equipments Ltd",
+        html_body=html,
+        text_body=text,
+        category="payment_failed",
+        reference=order.order_number,
+    )
+
+
 def send_order_status_email(db: Session, order, new_status: str) -> dict:
     body_html = f"""
     <h2 style="margin:0 0 8px;font-size:18px;">Order Status Update — {escape(order.order_number)}</h2>

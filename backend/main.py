@@ -76,6 +76,7 @@ from services.email_service import (
     send_email,
     send_order_confirmation_email,
     send_payment_receipt_email,
+    send_payment_failed_email,
     send_order_status_email,
     send_password_reset_email,
     send_staff_invite_email,
@@ -2473,9 +2474,13 @@ async def api_orders_list_or_create(request: Request):
                     shipping_fee = zone.flat_rate_zmw
 
         taxable_amount = max(0.0, subtotal - discount_amount)
-        default_tax = db.query(TaxRate).filter(TaxRate.is_default == True).first()
-        tax_rate = default_tax.rate_percent if default_tax else 16.0
-        tax_amount = round(taxable_amount * (tax_rate / 100.0), 2)
+        tax_cfg = _get_tax_config(db)
+        tax_rate = float(tax_cfg["tax_rate"])
+        if tax_cfg["tax_regime"] == "VAT" and tax_cfg["tax_pricing_mode"] == "exclusive" and tax_rate > 0:
+            tax_amount = round(taxable_amount * (tax_rate / 100.0), 2)
+        else:
+            # TOT (Turnover Tax), None, 0% VAT, or Tax-Inclusive pricing do not add extra tax at checkout
+            tax_amount = 0.0
         total_amount = round(taxable_amount + tax_amount + shipping_fee, 2)
 
         # Upsert Customer record
@@ -2668,16 +2673,17 @@ async def api_orders_list_or_create(request: Request):
             )
         )
 
-        db.add(
-            Notification(
-                category="order",
-                severity="success",
-                title=f"New Order {order_num} (ZMW {total_amount:,.2f})",
-                message=f"{customer_name} placed an order via {payment_method}.",
-                link="/admin?tab=orders",
-                is_read=False,
+        if payment_status == "Paid":
+            db.add(
+                Notification(
+                    category="order",
+                    severity="success",
+                    title=f"New Order {order_num} (ZMW {total_amount:,.2f})",
+                    message=f"{customer_name} placed and paid an order via {payment_method}.",
+                    link="/admin?tab=orders",
+                    is_read=False,
+                )
             )
-        )
 
         db.commit()
         if order_obj.payment_status == "Paid" and attributed_campaign_id:
@@ -2687,12 +2693,12 @@ async def api_orders_list_or_create(request: Request):
                 mc_hit.revenue_zmw = round(float(mc_hit.revenue_zmw or 0.0) + float(order_obj.total_amount or 0.0), 2)
                 db.commit()
         db.refresh(order_obj)
-        try:
-            send_order_confirmation_email(db, order_obj)
-            if order_obj.payment_status == "Paid":
+        if order_obj.payment_status == "Paid":
+            try:
+                send_order_confirmation_email(db, order_obj)
                 send_payment_receipt_email(db, order_obj)
-        except Exception:
-            pass
+            except Exception:
+                pass
         serialized = serialize_order(order_obj)
         if order_obj.payment_status != "Paid":
             serialized["tracking_number"] = None
@@ -2795,9 +2801,16 @@ async def api_order_status_update(request: Request):
             timeline.append({
                 "status": f"Payment {new_pay_status}",
                 "timestamp": utc_now_iso(),
-                "actor": user.full_name if user else "Accountant",
-                "note": f"Payment status updated to {new_pay_status}",
+                "actor": user.full_name if user else "Order Manager",
+                "note": f"Payment status manually updated to {new_pay_status}",
             })
+            if new_pay_status == "Paid":
+                if o.order_status == "Pending Payment":
+                    o.order_status = "Confirmed"
+                try:
+                    send_payment_receipt_email(db, o, force=True)
+                except Exception:
+                    pass
         if internal_notes is not None:
             o.internal_notes = internal_notes
         if tracking is not None:
@@ -4066,6 +4079,36 @@ ALLOWED_STORE_SETTING_KEYS = {
 }
 
 
+def _get_tax_config(db) -> dict:
+    default_tax = db.query(TaxRate).filter(TaxRate.is_default == True).first()
+    rate_val = float(default_tax.rate_percent) if default_tax else 16.0
+    tax_inclusive = bool(default_tax.tax_inclusive) if default_tax else False
+    tax_row = db.query(StoreSetting).filter(StoreSetting.setting_key == "tax_config").first()
+    cfg = {}
+    if tax_row:
+        try:
+            cfg = json.loads(tax_row.setting_value_json or "{}")
+        except Exception:
+            cfg = {}
+    regime = cfg.get("tax_regime") or "VAT"
+    pricing_mode = cfg.get("tax_pricing_mode") or ("inclusive" if tax_inclusive else "exclusive")
+    if regime == "None":
+        rate_val = 0.0
+    return {
+        "tax_regime": regime,
+        "tax_rate": rate_val,
+        "tax_pricing_mode": pricing_mode,
+    }
+
+
+async def api_public_tax_config(request: Request):
+    db = SessionLocal()
+    try:
+        return JSONResponse(_get_tax_config(db))
+    finally:
+        db.close()
+
+
 async def api_settings_and_taxes(request: Request):
     db = SessionLocal()
     try:
@@ -4131,16 +4174,30 @@ async def api_settings_and_taxes(request: Request):
                 invalidate_seo_caches(cache)
             return JSONResponse({"success": True})
 
-        if body.get("tax_rate_percent") is not None:
-            rate_val = float(body["tax_rate_percent"])
-            if rate_val < 0 or rate_val > 100:
-                return JSONResponse({"error": "VAT tax rate must be between 0% and 100%"}, status_code=400)
+        if body.get("tax_rate_percent") is not None or body.get("tax_regime") or body.get("tax_pricing_mode"):
             t = db.query(TaxRate).filter(TaxRate.is_default == True).first()
-            if t:
-                t.rate_percent = rate_val
-                record_audit(db, user, "Updated Default VAT Rate", "Taxes", t.code, f"New Rate: {t.rate_percent}%")
-                db.commit()
-                return JSONResponse({"success": True, "rate_percent": t.rate_percent})
+            if body.get("tax_rate_percent") is not None:
+                rate_val = float(body["tax_rate_percent"])
+                if rate_val < 0 or rate_val > 100:
+                    return JSONResponse({"error": "Tax rate must be between 0% and 100%"}, status_code=400)
+                if t:
+                    t.rate_percent = rate_val
+            if body.get("tax_pricing_mode") in ("exclusive", "inclusive") and t:
+                t.tax_inclusive = body["tax_pricing_mode"] == "inclusive"
+            tax_row = db.query(StoreSetting).filter(StoreSetting.setting_key == "tax_config").first()
+            prev_cfg = json.loads(tax_row.setting_value_json or "{}") if tax_row else {}
+            new_tax_cfg = {
+                "tax_regime": body.get("tax_regime") or prev_cfg.get("tax_regime") or "VAT",
+                "tax_pricing_mode": body.get("tax_pricing_mode") or prev_cfg.get("tax_pricing_mode") or "exclusive",
+            }
+            if tax_row:
+                tax_row.setting_value_json = json.dumps(new_tax_cfg)
+                tax_row.updated_at = utc_now_iso()
+            else:
+                db.add(StoreSetting(setting_key="tax_config", setting_group="taxes", setting_value_json=json.dumps(new_tax_cfg)))
+            record_audit(db, user, "Updated Tax Configuration", "Taxes", new_tax_cfg["tax_regime"], f"Rate: {t.rate_percent if t else 0}% ({new_tax_cfg['tax_pricing_mode']})")
+            db.commit()
+            return JSONResponse({"success": True, "rate_percent": t.rate_percent if t else 0.0, **new_tax_cfg})
 
         return JSONResponse({"success": True})
     finally:
@@ -5722,6 +5779,7 @@ def _apply_lipila_settlement_to_order(db, reference_id: str, status_str: str, pa
     db.commit()
     if normalized in ("successful", "success", "paid", "completed") and order:
         try:
+            send_order_confirmation_email(db, order)
             send_payment_receipt_email(
                 db,
                 order,
@@ -5729,6 +5787,12 @@ def _apply_lipila_settlement_to_order(db, reference_id: str, status_str: str, pa
                 external_id=external_id,
                 payment_method=payment_type or order.payment_method,
             )
+        except Exception:
+            pass
+    elif normalized in ("failed", "cancelled", "rejected", "expired", "timeout") and order:
+        _, friendly_msg = classify_lipila_failure(message, status_str)
+        try:
+            send_payment_failed_email(db, order, reason=friendly_msg)
         except Exception:
             pass
     return order, tx
@@ -6830,6 +6894,7 @@ routes = [
     Route("/api/v1/public/banners/{id}/event", api_banner_track_event, methods=["POST"]),
     Route("/api/v1/public/campaigns/{id}/track", api_public_campaign_track, methods=["POST"]),
     Route("/api/v1/public/products", api_public_products_list, methods=["GET"]),
+    Route("/api/v1/public/tax-config", api_public_tax_config, methods=["GET"]),
     Route("/api/v1/public/datasheet.pdf", api_public_datasheet_pdf, methods=["POST"]),
     Route("/api/v1/public/categories", api_categories, methods=["GET"]),
     Route("/api/v1/public/shipping/zones", api_shipping_zones, methods=["GET"]),

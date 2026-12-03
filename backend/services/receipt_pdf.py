@@ -206,7 +206,9 @@ def generate_official_receipt_pdf(
         page.insert_text((sum_x, y), "Discount:", fontsize=9, fontname="helv", color=slate)
         page.insert_text((475, y), f"-{_fmt_zmw(discount_v)}", fontsize=9, fontname="helv", color=green)
         y += 15
-    page.insert_text((sum_x, y), "Zambia VAT (16%):", fontsize=9, fontname="helv", color=slate)
+    tax_rate_v = float(getattr(order, "tax_rate", 0) or 0)
+    tax_label = f"Zambia VAT ({tax_rate_v:g}%):" if tax_v > 0 else (f"Tax ({tax_rate_v:g}% / Incl.):" if tax_rate_v > 0 else "Tax (0%):")
+    page.insert_text((sum_x, y), tax_label, fontsize=9, fontname="helv", color=slate)
     page.insert_text((475, y), _fmt_zmw(tax_v), fontsize=9, fontname="helv", color=navy)
     y += 15
     page.insert_text((sum_x, y), "Shipping & Handling:", fontsize=9, fontname="helv", color=slate)

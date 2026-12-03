@@ -4,10 +4,7 @@ import Breadcrumb from '../components/Breadcrumb';
 import LightboxModal from '../components/LightboxModal';
 import { IconArrowRight, IconArrowLeft } from '../components/Icons';
 import { PRODUCTS_CATALOG, COMPANY_INFO } from '../data/siteData';
-import {
-  downloadProductDatasheet,
-  printProductDatasheet,
-} from '../utils/datasheetGenerator';
+import { downloadProductDatasheet } from '../utils/datasheetGenerator';
 import { applyPageSEO, buildProductSchema, fetchPublicSeoConfig, initAnalytics, trackSeoEvent } from '../utils/seo';
 import { apiRequest } from '../services/api';
 
@@ -45,7 +42,8 @@ export default function ProductDetailPage({ onOpenQuote }) {
             categoryLabel: match.category_name,
             capacity: match.capacity_label || 'Industrial Capacity',
             certification: match.certification || 'ZABS & OIML Class III Certified',
-            image: match.main_image,
+            warranty: match.warranty || '24 Months Warranty',
+            image: match.main_image || '/assets/img/industrial-scales.png',
             image_alt: match.image_alt || match.name,
             seo_title: match.seo_title || '',
             seo_description: match.seo_description || '',
@@ -320,17 +318,8 @@ export default function ProductDetailPage({ onOpenQuote }) {
                         className="gw-btn-datasheet"
                         onClick={() => downloadProductDatasheet(product)}
                       >
-                        <i className="fas fa-file-download me-2"></i>
-                        <span>Download Spec Sheet</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="gw-btn-outline"
-                        onClick={() => printProductDatasheet(product)}
-                      >
-                        <i className="fas fa-print me-2"></i>
-                        <span>Print / PDF Datasheet</span>
+                        <i className="fas fa-file-pdf me-2"></i>
+                        <span>Download PDF Datasheet</span>
                       </button>
                     </div>
                   </div>
@@ -352,7 +341,7 @@ export default function ProductDetailPage({ onOpenQuote }) {
                       className="gw-spec-download-link"
                       onClick={() => downloadProductDatasheet(product)}
                     >
-                      <i className="fas fa-download me-1"></i> Save Datasheet (.HTML/PDF)
+                      <i className="fas fa-file-pdf me-1"></i> Download PDF Datasheet
                     </button>
                   </div>
 

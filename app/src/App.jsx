@@ -16,6 +16,36 @@ const ShopPage = lazy(() => import('./pages/ShopPage'));
 const BlogPage = lazy(() => import('./pages/BlogPage'));
 const BlogDetailPage = lazy(() => import('./pages/BlogDetailPage'));
 
+class RouteErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error) {
+    const msg = String(error?.message || '');
+    if ((msg.includes('dynamically imported module') || msg.includes('ChunkLoadError')) && !sessionStorage.getItem('gwe_chunk_reload')) {
+      sessionStorage.setItem('gwe_chunk_reload', '1');
+      window.location.reload();
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="container py-5 text-center">
+          <h4>Page updated — please refresh</h4>
+          <button type="button" className="theme-btn border-0 mt-3" onClick={() => window.location.reload()}>
+            <span>Reload Page</span>
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function RouteLoadingFallback() {
   return (
     <div
@@ -74,8 +104,9 @@ export default function App() {
               quoteModalState={quoteModalState}
               onCloseQuote={handleCloseQuote}
             >
-              <Suspense fallback={<RouteLoadingFallback />}>
-                <Routes>
+              <RouteErrorBoundary>
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <Routes>
                   <Route path="/" element={<HomePage onOpenQuote={handleOpenQuote} />} />
                   <Route path="/index.html" element={<Navigate to="/" replace />} />
                   <Route path="/about-us" element={<AboutPage onOpenQuote={handleOpenQuote} />} />
@@ -96,8 +127,9 @@ export default function App() {
                   <Route path="/contact-us/index.html" element={<Navigate to="/contact-us" replace />} />
                   {/* Public website never exposes /admin routes */}
                   <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </Suspense>
+                  </Routes>
+                </Suspense>
+              </RouteErrorBoundary>
             </Layout>
           </BrowserRouter>
         </CartProvider>

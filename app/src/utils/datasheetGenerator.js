@@ -245,17 +245,27 @@ export function buildDatasheetHtml(product) {
 </html>`;
 }
 
-export function downloadProductDatasheet(product) {
-  const html = buildDatasheetHtml(product);
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Global-Weighing-${product.id}-Datasheet.html`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+export async function downloadProductDatasheet(product) {
+  try {
+    const res = await fetch('/api/v1/public/datasheet.pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(product || {}),
+    });
+    if (!res.ok) throw new Error('Failed to generate PDF datasheet');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const slug = (product?.modelCode || product?.id || 'product').toString().replace(/[^a-zA-Z0-9_-]+/g, '-');
+    a.href = url;
+    a.download = `Global-Weighing-${slug}-Datasheet.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch (err) {
+    printProductDatasheet(product);
+  }
 }
 
 export function printProductDatasheet(product) {

@@ -1455,7 +1455,7 @@ export default function ShopPage({ onOpenQuote }) {
                                   ],
                                 })
                               }
-                              title="Download Technical Spec Sheet"
+                              title="Download PDF Datasheet"
                             >
                               <i className="fas fa-file-download"></i>
                             </button>

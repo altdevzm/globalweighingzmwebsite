@@ -5876,6 +5876,23 @@ async def api_public_order_receipt_pdf(request: Request):
         db.close()
 
 
+async def api_public_datasheet_pdf(request: Request):
+    """Generates and returns a branded A4 PDF Technical Datasheet for any product."""
+    body = await request.json()
+    from services.datasheet_pdf import generate_product_datasheet_pdf
+    pdf_bytes = generate_product_datasheet_pdf(body or {})
+    raw_name = (body or {}).get("modelCode") or (body or {}).get("id") or (body or {}).get("title") or "product"
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(raw_name)).strip("-").lower() or "product"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_slug}-datasheet.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 async def api_public_lipila_sandbox_complete(request: Request):
     """Completes a Local Sandbox Simulator payment when no live Lipila API key is configured yet (dev/sandbox only)."""
     if (os.getenv("ENV") or "development").lower() == "production":
@@ -6813,6 +6830,7 @@ routes = [
     Route("/api/v1/public/banners/{id}/event", api_banner_track_event, methods=["POST"]),
     Route("/api/v1/public/campaigns/{id}/track", api_public_campaign_track, methods=["POST"]),
     Route("/api/v1/public/products", api_public_products_list, methods=["GET"]),
+    Route("/api/v1/public/datasheet.pdf", api_public_datasheet_pdf, methods=["POST"]),
     Route("/api/v1/public/categories", api_categories, methods=["GET"]),
     Route("/api/v1/public/shipping/zones", api_shipping_zones, methods=["GET"]),
     Route("/api/v1/public/coupons/validate", api_validate_coupon, methods=["POST"]),

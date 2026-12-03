@@ -198,7 +198,7 @@ export default function ProductsPage({ onOpenQuote }) {
                                   onClick={() => downloadProductDatasheet(product)}
                                   title="Download Technical Specification Datasheet"
                                 >
-                                  <i className="fas fa-file-download me-1"></i> Spec Sheet
+                                  <i className="fas fa-file-pdf me-1"></i> PDF Datasheet
                                 </button>
                               </div>
                             </div>
@@ -332,7 +332,7 @@ export default function ProductsPage({ onOpenQuote }) {
                     className="gw-btn-outline"
                     onClick={() => downloadProductDatasheet(selectedProduct)}
                   >
-                    Download Spec Sheet
+                    <i className="fas fa-file-pdf me-1"></i> Download PDF Datasheet
                   </button>
                 </div>
               </div>

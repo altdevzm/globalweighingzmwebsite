@@ -506,7 +506,7 @@ export const PRODUCTS_CATALOG = [
       'Beverage, Dairy & Edible Oil Tank Level Gravimetrics',
       'Mining Conveyor Belt Tonnage & Crusher Throughput Tracking',
     ],
-  },,
+  },
 {
   "id": "jadever-jwi-700s-solar-energy-indicator",
   "title": "Jadever JWI-700S Solar Energy Weighing Indicator",

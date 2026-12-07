@@ -2,69 +2,13 @@ import React, { useState } from 'react';
 import { formatZMW } from '../services/api';
 
 const PALETTE = [
-  { top: '#f30f0f', side: '#a30808', inner: '#7f0606' }, // Signature Brand Red
-  { top: '#1e2430', side: '#0d1017', inner: '#080a0f' }, // Brand Charcoal
-  { top: '#16a34a', side: '#0f6e32', inner: '#0a4f23' }, // Emerald
-  { top: '#d97706', side: '#9a5204', inner: '#733d03' }, // Amber
-  { top: '#2563eb', side: '#1a45a8', inner: '#12327a' }, // Cobalt
-  { top: '#7c3aed', side: '#5424a8', inner: '#3d197d' }, // Violet
+  { fill: '#f30f0f', soft: 'rgba(243, 15, 15, 0.14)' },
+  { fill: '#2563eb', soft: 'rgba(37, 99, 235, 0.14)' },
+  { fill: '#10b981', soft: 'rgba(16, 185, 129, 0.14)' },
+  { fill: '#f59e0b', soft: 'rgba(245, 158, 11, 0.14)' },
+  { fill: '#8b5cf6', soft: 'rgba(139, 92, 246, 0.14)' },
+  { fill: '#06b6d4', soft: 'rgba(6, 182, 212, 0.14)' },
 ];
-
-function pt(cx, cy, rx, ry, angle) {
-  return {
-    x: cx + rx * Math.cos(angle),
-    y: cy + ry * Math.sin(angle),
-  };
-}
-
-function buildTopSlicePath(cx, cy, rx, ry, irx, iry, startA, endA) {
-  const o1 = pt(cx, cy, rx, ry, startA);
-  const o2 = pt(cx, cy, rx, ry, endA);
-  const i1 = pt(cx, cy, irx, iry, startA);
-  const i2 = pt(cx, cy, irx, iry, endA);
-  const large = endA - startA > Math.PI ? 1 : 0;
-  return [
-    `M ${o1.x.toFixed(2)} ${o1.y.toFixed(2)}`,
-    `A ${rx} ${ry} 0 ${large} 1 ${o2.x.toFixed(2)} ${o2.y.toFixed(2)}`,
-    `L ${i2.x.toFixed(2)} ${i2.y.toFixed(2)}`,
-    `A ${irx} ${iry} 0 ${large} 0 ${i1.x.toFixed(2)} ${i1.y.toFixed(2)}`,
-    'Z',
-  ].join(' ');
-}
-
-function buildOuterWallPath(cx, cy, rx, ry, depth, startA, endA) {
-  // Only the front-facing arc (0..PI) is visible on the outer cylinder wall
-  const s = Math.max(0, startA);
-  const e = Math.min(Math.PI, endA);
-  if (e <= s + 0.001) return null;
-  const p1 = pt(cx, cy, rx, ry, s);
-  const p2 = pt(cx, cy, rx, ry, e);
-  const large = e - s > Math.PI ? 1 : 0;
-  return [
-    `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`,
-    `A ${rx} ${ry} 0 ${large} 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`,
-    `L ${p2.x.toFixed(2)} ${(p2.y + depth).toFixed(2)}`,
-    `A ${rx} ${ry} 0 ${large} 0 ${p1.x.toFixed(2)} ${(p1.y + depth).toFixed(2)}`,
-    'Z',
-  ].join(' ');
-}
-
-function buildInnerWallPath(cx, cy, irx, iry, depth, startA, endA) {
-  // Only the back-facing arc (PI..2PI) is visible inside the donut hole
-  const s = Math.max(Math.PI, startA);
-  const e = Math.min(Math.PI * 2, endA);
-  if (e <= s + 0.001) return null;
-  const p1 = pt(cx, cy, irx, iry, s);
-  const p2 = pt(cx, cy, irx, iry, e);
-  const large = e - s > Math.PI ? 1 : 0;
-  return [
-    `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`,
-    `A ${irx} ${iry} 0 ${large} 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`,
-    `L ${p2.x.toFixed(2)} ${(p2.y + depth).toFixed(2)}`,
-    `A ${irx} ${iry} 0 ${large} 0 ${p1.x.toFixed(2)} ${(p1.y + depth).toFixed(2)}`,
-    'Z',
-  ].join(' ');
-}
 
 export default function CategoryPie3D({ data = [], totalOrders = 0 }) {
   const [hoveredIdx, setHoveredIdx] = useState(null);
@@ -84,202 +28,165 @@ export default function CategoryPie3D({ data = [], totalOrders = 0 }) {
   }
 
   const total = items.reduce((sum, d) => sum + Number(d.value || 0), 0) || 1;
-  const cx = 145;
-  const cy = 90;
-  const rx = 112;
-  const ry = 60;
-  const irx = 56;
-  const iry = 30;
-  const depth = 22;
+  const size = 200;
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = 72;
+  const strokeWidth = 22;
+  const circumference = 2 * Math.PI * radius;
 
-  // Compute slice angles starting at -15deg so the dominant slice wraps across the front 3D lip nicely
-  let cursor = -0.25;
+  let cumulative = 0;
   const slices = items.map((item, idx) => {
     const val = Number(item.value || 0);
     const share = val / total;
-    const sweep = Math.max(0.08, share * Math.PI * 2);
-    const startA = cursor;
-    const endA = cursor + sweep;
-    cursor = endA;
-    const midA = (startA + endA) / 2;
+    const gap = items.length > 1 ? 4 : 0;
+    const dashLen = Math.max(4, share * circumference - gap);
+    const dashOffset = -(cumulative * circumference);
+    cumulative += share;
     const color = PALETTE[idx % PALETTE.length];
     return {
       ...item,
       idx,
+      value: val,
       share,
       pct: (share * 100).toFixed(1),
-      startA,
-      endA,
-      midA,
+      dashLen,
+      dashOffset,
       color,
     };
   });
-
-  // Helper to clip a slice against [0, 2PI] for 3D wall rendering
-  const normalizeSegments = (startA, endA) => {
-    const segs = [];
-    const norm = (a) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-    const s = norm(startA);
-    const len = Math.min(Math.PI * 2 - 0.001, endA - startA);
-    if (s + len <= Math.PI * 2) {
-      segs.push([s, s + len]);
-    } else {
-      segs.push([s, Math.PI * 2]);
-      segs.push([0, s + len - Math.PI * 2]);
-    }
-    return segs;
-  };
 
   const activeSlice = hoveredIdx !== null ? slices[hoveredIdx] : null;
 
   return (
     <div className="gwe-donut-wrap">
-      <svg
-        viewBox="0 0 290 192"
-        className="w-100"
-        style={{ maxWidth: '300px', height: 'auto', overflow: 'visible' }}
-        role="img"
-        aria-label="3D Sales by Weighing Category Chart"
-      >
-        <defs>
-          <radialGradient id="gwePieFloorShadow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#0f172a" stopOpacity="0.22" />
-            <stop offset="70%" stopColor="#0f172a" stopOpacity="0.08" />
-            <stop offset="100%" stopColor="#0f172a" stopOpacity="0" />
-          </radialGradient>
-          <linearGradient id="gweTopSpecular" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.22" />
-            <stop offset="55%" stopColor="#ffffff" stopOpacity="0.02" />
-            <stop offset="100%" stopColor="#000000" stopOpacity="0.08" />
-          </linearGradient>
-        </defs>
-
-        {/* Soft ambient ground contact ellipse beneath the 3D chart */}
-        <ellipse cx={cx} cy={cy + depth + 14} rx={rx + 8} ry={ry * 0.72} fill="url(#gwePieFloorShadow)" />
-
-        {/* Layer 1: Inner Back Donut Hole 3D Walls */}
-        {slices.map((sl) => {
-          const isHov = hoveredIdx === sl.idx;
-          const dx = isHov ? Math.cos(sl.midA) * 6 : 0;
-          const dy = isHov ? Math.sin(sl.midA) * 4 - 4 : 0;
-          return (
-            <g
-              key={`inner-${sl.idx}`}
-              transform={`translate(${dx.toFixed(1)}, ${dy.toFixed(1)})`}
-              style={{ transition: 'transform 0.18s ease' }}
-            >
-              {normalizeSegments(sl.startA, sl.endA).map(([s, e], segI) => {
-                const d = buildInnerWallPath(cx, cy, irx, iry, depth, s, e);
-                return d ? <path key={segI} d={d} fill={sl.color.inner} /> : null;
-              })}
-            </g>
-          );
-        })}
-
-        {/* Layer 2: Outer Front 3D Extruded Cylinder Walls */}
-        {slices.map((sl) => {
-          const isHov = hoveredIdx === sl.idx;
-          const dx = isHov ? Math.cos(sl.midA) * 6 : 0;
-          const dy = isHov ? Math.sin(sl.midA) * 4 - 4 : 0;
-          return (
-            <g
-              key={`outer-${sl.idx}`}
-              transform={`translate(${dx.toFixed(1)}, ${dy.toFixed(1)})`}
-              style={{ transition: 'transform 0.18s ease', cursor: 'pointer' }}
-              onMouseEnter={() => setHoveredIdx(sl.idx)}
-              onMouseLeave={() => setHoveredIdx(null)}
-            >
-              {normalizeSegments(sl.startA, sl.endA).map(([s, e], segI) => {
-                const d = buildOuterWallPath(cx, cy, rx, ry, depth, s, e);
-                return d ? <path key={segI} d={d} fill={sl.color.side} /> : null;
-              })}
-            </g>
-          );
-        })}
-
-        {/* Layer 3: Crisp Top Bevelled 3D Faces */}
-        {slices.map((sl) => {
-          const isHov = hoveredIdx === sl.idx;
-          const dx = isHov ? Math.cos(sl.midA) * 6 : 0;
-          const dy = isHov ? Math.sin(sl.midA) * 4 - 4 : 0;
-          const topD = buildTopSlicePath(cx, cy, rx, ry, irx, iry, sl.startA, sl.endA);
-          return (
-            <g
-              key={`top-${sl.idx}`}
-              transform={`translate(${dx.toFixed(1)}, ${dy.toFixed(1)})`}
-              style={{ transition: 'transform 0.18s ease', cursor: 'pointer' }}
-              onMouseEnter={() => setHoveredIdx(sl.idx)}
-              onMouseLeave={() => setHoveredIdx(null)}
-            >
-              <path
-                d={topD}
-                fill={sl.color.top}
-                stroke="var(--gwe-surface)"
-                strokeWidth="1.5"
-                strokeLinejoin="round"
+      <div className="position-relative d-flex align-items-center justify-content-center" style={{ width: 200, height: 200 }}>
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          role="img"
+          aria-label="Revenue Share by Weighing Category"
+          style={{ transform: 'rotate(-90deg)' }}
+        >
+          {/* Subtle background ring track */}
+          <circle
+            cx={cx}
+            cy={cy}
+            r={radius}
+            fill="none"
+            stroke="rgba(148, 163, 184, 0.16)"
+            strokeWidth={strokeWidth}
+          />
+          {slices.map((sl) => {
+            const isHov = hoveredIdx === sl.idx;
+            return (
+              <circle
+                key={sl.idx}
+                cx={cx}
+                cy={cy}
+                r={radius}
+                fill="none"
+                stroke={sl.color.fill}
+                strokeWidth={isHov ? strokeWidth + 5 : strokeWidth}
+                strokeDasharray={`${sl.dashLen} ${circumference}`}
+                strokeDashoffset={sl.dashOffset}
+                strokeLinecap={items.length === 1 ? 'butt' : 'round'}
+                style={{
+                  cursor: 'pointer',
+                  transition: 'stroke-width 0.18s ease, opacity 0.18s ease',
+                  opacity: hoveredIdx !== null && !isHov ? 0.5 : 1,
+                }}
+                onMouseEnter={() => setHoveredIdx(sl.idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
               />
-              <path d={topD} fill="url(#gweTopSpecular)" pointerEvents="none" />
-            </g>
-          );
-        })}
+            );
+          })}
+        </svg>
 
-        {/* Clean Center Metric Readout inside the open 3D Donut Hole */}
-        <g pointerEvents="none">
-          <text
-            x={cx}
-            y={cy + 1}
-            textAnchor="middle"
-            fill="var(--gwe-text)"
-            fontSize="15"
-            fontWeight="800"
-          >
-            {activeSlice ? `${activeSlice.pct}%` : `${totalOrders} Orders`}
-          </text>
-          <text
-            x={cx}
-            y={cy + 16}
-            textAnchor="middle"
-            fill={activeSlice ? activeSlice.color.top : '#f30f0f'}
-            fontSize="10"
-            fontWeight="700"
-          >
-            {activeSlice
-              ? activeSlice.name.length > 16
-                ? `${activeSlice.name.slice(0, 15)}…`
-                : activeSlice.name
-              : 'Product Sales'}
-          </text>
-        </g>
-      </svg>
+        {/* Crisp centered KPI readout */}
+        <div
+          className="position-absolute text-center"
+          style={{ pointerEvents: 'none', maxWidth: 112 }}
+        >
+          {activeSlice ? (
+            <>
+              <div className="fw-bold" style={{ fontSize: 18, lineHeight: 1.1, color: activeSlice.color.fill }}>
+                {activeSlice.pct}%
+              </div>
+              <div className="fw-semibold text-truncate mt-1" style={{ fontSize: 11.5 }}>
+                {activeSlice.label}
+              </div>
+              <div className="text-muted" style={{ fontSize: 10.5 }}>
+                {formatZMW(activeSlice.value)}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="fw-bold" style={{ fontSize: 19, lineHeight: 1.15 }}>
+                {totalOrders} {totalOrders === 1 ? 'Order' : 'Orders'}
+              </div>
+              <div className="fw-semibold text-danger mt-1" style={{ fontSize: 11 }}>
+                Product Sales
+              </div>
+              <div className="text-muted mt-1" style={{ fontSize: 10.5 }}>
+                {formatZMW(total)}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
 
-      {/* Interactive Synchronized Category Legend */}
-      <div className="gwe-category-breakdown-list">
+      {/* Sleek Category Legend Breakdown */}
+      <div className="gwe-donut-legend mt-1">
         {slices.map((sl) => {
           const isHov = hoveredIdx === sl.idx;
           return (
             <div
-              key={sl.name}
-              className="gwe-channel-row"
+              key={sl.idx}
+              className="gwe-channel-row flex-column align-items-stretch gap-1"
               style={{
                 cursor: 'pointer',
-                outline: isHov ? `1.5px solid ${sl.color.top}` : 'none',
+                border: isHov ? `1px solid ${sl.color.fill}` : '1px solid transparent',
+                transition: 'border-color 0.18s ease, transform 0.15s ease',
+                transform: isHov ? 'translateY(-1px)' : 'none',
               }}
               onMouseEnter={() => setHoveredIdx(sl.idx)}
               onMouseLeave={() => setHoveredIdx(null)}
             >
-              <div>
-                <strong>
+              <div className="d-flex align-items-center justify-content-between">
+                <div className="d-flex align-items-center gap-2">
                   <span
-                    className="gwe-legend-dot"
-                    style={{ backgroundColor: sl.color.top }}
+                    className="gwe-legend-swatch"
+                    style={{ backgroundColor: sl.color.fill, marginRight: 0 }}
                   ></span>
-                  {sl.name}
-                </strong>
-                <small className="d-block text-muted ms-3">
-                  {sl.pct}% of recognized category revenue
-                </small>
+                  <strong style={{ fontSize: 12.5 }}>{sl.label}</strong>
+                </div>
+                <div className="text-end">
+                  <strong style={{ fontSize: 12.5 }}>{formatZMW(sl.value)}</strong>
+                  <span className="text-muted ms-2" style={{ fontSize: 11 }}>
+                    ({sl.pct}%)
+                  </span>
+                </div>
               </div>
-              <strong className="gwe-tabular">{formatZMW(sl.value)}</strong>
+              <div
+                style={{
+                  height: 4,
+                  borderRadius: 999,
+                  background: 'rgba(148, 163, 184, 0.18)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.max(3, Number(sl.pct))}%`,
+                    height: '100%',
+                    backgroundColor: sl.color.fill,
+                    borderRadius: 999,
+                    transition: 'width 0.3s ease',
+                  }}
+                />
+              </div>
             </div>
           );
         })}

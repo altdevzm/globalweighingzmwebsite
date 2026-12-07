@@ -527,7 +527,7 @@ export default function HomePage({ onOpenQuote }) {
                               tabIndex={0}
                             >
                               <div className="project-image">
-                                <img alt={proj.title} src={proj.image} />
+                                <img alt={proj.title} src={proj.image} loading="lazy" decoding="async" />
                               </div>
                               <div className="content">
                                 <span>{proj.category}</span>

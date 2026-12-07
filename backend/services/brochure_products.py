@@ -718,55 +718,14 @@ BROCHURE_PRODUCTS = [
 
 
 def ensure_brochure_products(db: Session):
-    """Idempotently inserts all extracted PDF brochure products into the catalog."""
-    cats = {c.slug: c for c in db.query(Category).all()}
-    brands = {b.name.lower(): b for b in db.query(Brand).all()}
-    existing_skus = {p.sku for p in db.query(Product.sku).all()}
-    existing_slugs = {p.slug for p in db.query(Product.slug).all()}
-
-    added = 0
-    for item in BROCHURE_PRODUCTS:
-        if item["sku"] in existing_skus or item["slug"] in existing_slugs:
-            continue
-        cat = cats.get(item["category_slug"]) or cats.get("industrial") or next(iter(cats.values()), None)
-        bname = item.get("brand_name") or "Global Weighing"
-        brand = brands.get(bname.lower())
-        if not brand:
-            bslug = re.sub(r"[^a-z0-9]+", "-", bname.lower()).strip("-") or "brand"
-            brand = Brand(name=bname, slug=bslug, country_origin="International / Zambia", description=f"{bname} industrial equipment", is_visible=True)
-            db.add(brand)
-            db.flush()
-            brands[bname.lower()] = brand
-
-        prod = Product(
-            name=item["name"],
-            slug=item["slug"],
-            sku=item["sku"],
-            category_id=cat.id if cat else None,
-            brand_id=brand.id if brand else None,
-            short_description=item["short_description"],
-            full_description=item["full_description"],
-            capacity_label=item["capacity_label"],
-            certification=item["certification"],
-            warranty=item["warranty"],
-            regular_price=float(item["regular_price"]),
-            cost_price=float(item["cost_price"]),
-            stock_quantity=int(item["stock_quantity"]),
-            min_stock_level=3,
-            main_image=item["main_image"],
-            gallery_json=json.dumps([item["main_image"]]),
-            specs_json=json.dumps(item["specs"]),
-            tags_json=json.dumps(item["tags"]),
-            status="published",
-            is_featured=added < 6,
-        )
-        db.add(prod)
-        db.flush()
-        db.add(WarehouseStock(product_id=prod.id, warehouse_id=1, quantity=prod.stock_quantity))
-        existing_skus.add(item["sku"])
-        existing_slugs.add(item["slug"])
-        added += 1
-
-    if added > 0:
+    """Removes auto-seeded brochure SKUs from the e-commerce Shop table (they belong strictly under /products)."""
+    brochure_skus = [item["sku"] for item in BROCHURE_PRODUCTS]
+    existing = db.query(Product).filter(Product.sku.in_(brochure_skus)).all()
+    removed = 0
+    for prod in existing:
+        db.query(WarehouseStock).filter(WarehouseStock.product_id == prod.id).delete()
+        db.delete(prod)
+        removed += 1
+    if removed > 0:
         db.commit()
-    return added
+    return removed

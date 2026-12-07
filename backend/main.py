@@ -6797,6 +6797,8 @@ def startup():
     try:
         seed_initial_data(db)
         ensure_seo_schema_and_defaults(db)
+        from services.brochure_products import ensure_brochure_products
+        ensure_brochure_products(db)
         # Reconcile any historical Product.stock_quantity vs WarehouseStock drift into Lusaka HQ (wh=1)
         for p in db.query(Product).all():
             wh_sum = (

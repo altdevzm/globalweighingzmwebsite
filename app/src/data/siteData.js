@@ -16,7 +16,7 @@ export const COMPANY_INFO = {
   },
   offices: ['Lusaka (Headquarters)', 'Kitwe', 'Ndola', 'Choma'],
   socials: {
-    facebook: 'https://www.facebook.com/GlobalweighingZM',
+    facebook: 'https://www.facebook.com/share/1A2aRmd28x/',
     twitter: 'https://twitter.com/',
     instagram: 'https://www.instagram.com/',
     linkedin: 'https://www.linkedin.com/',
